@@ -1,0 +1,261 @@
+import Foundation
+import SwiftUI
+
+/// Protocol describing a key command.
+protocol KeyCommand: Identifiable, CaseIterable, RawRepresentable where RawValue == String {}
+
+// MARK: FixedKeyCommand
+
+/// A fixed (non-configurable) key command: the File menu's basics and indenting, which
+/// keep the keys every Mac app uses. Presets can still bind it to a different key.
+enum FixedKeyCommand: String, KeyCommand {
+
+    var id: String {
+        self.rawValue
+    }
+
+    case settings
+    case newFile = "new_file"
+    case `open`
+    case save
+    case saveAs = "save_as"
+    case saveAll = "save_all"
+    case closeTab = "close_tab"
+    case closeWindow = "close_window"
+    case indent
+    case outdent
+}
+
+// MARK: ConfigKeyCommand
+
+/// A configurable key command: every other command in Based's menus that has a key.
+/// Its raw value is the id in the `.basedkb` presets and in the saved keybinds.
+enum ConfigKeyCommand: String, KeyCommand {
+
+    var id: String {
+        self.rawValue
+    }
+
+    case newWindow = "new_window"
+    case newFolder = "new_folder"
+    case quickOpen = "quick_open"
+    case commandPalette = "command_palette"
+    case welcomeWindow = "welcome_window"
+    case toggleSidebar = "toggle_sidebar"
+    case explorer
+    case focusEditor = "focus_editor"
+    case findInProject = "find_in_project"
+    case sourceControl = "source_control"
+    case filterTreeFiles = "filter_tree_files"
+    case refreshExplorer = "refresh_explorer"
+    case revealInExplorer = "reveal_in_explorer"
+    case toggleTerminal = "toggle_terminal"
+    case newTerminal = "new_terminal"
+    case clearTerminal = "clear_terminal"
+    case togglePreview = "toggle_preview"
+    case toggleChanges = "toggle_changes"
+    case fileHistory = "file_history"
+    case lineBlame = "line_blame"
+    case selectNextTab = "select_next_tab"
+    case selectPreviousTab = "select_previous_tab"
+    case selectTab1 = "select_tab_1"
+    case selectTab2 = "select_tab_2"
+    case selectTab3 = "select_tab_3"
+    case selectTab4 = "select_tab_4"
+    case selectTab5 = "select_tab_5"
+    case selectTab6 = "select_tab_6"
+    case selectTab7 = "select_tab_7"
+    case selectTab8 = "select_tab_8"
+    case selectLastTab = "select_last_tab"
+    case moveTabLeft = "move_tab_left"
+    case moveTabRight = "move_tab_right"
+    case closeOtherTabs = "close_other_tabs"
+    case reopenClosedTab = "reopen_closed_tab"
+    case reloadFromDisk = "reload_from_disk"
+    case splitRight = "split_right"
+    case splitDown = "split_down"
+    case focusNextPane = "focus_next_pane"
+    case focusPreviousPane = "focus_previous_pane"
+    case closePane = "close_pane"
+    case closeOtherPanes = "close_other_panes"
+    case goToLine = "go_to_line"
+    case toggleComment = "toggle_comment"
+    case moveLineUp = "move_line_up"
+    case moveLineDown = "move_line_down"
+    case duplicateLineUp = "duplicate_line_up"
+    case duplicateLineDown = "duplicate_line_down"
+    case toggleWordWrap = "toggle_word_wrap"
+    case nextAppearance = "next_appearance"
+    case increaseFontSize = "increase_font_size"
+    case decreaseFontSize = "decrease_font_size"
+    case resetFontSize = "reset_font_size"
+    case showInTower = "show_in_tower"
+    case historyInTower = "history_in_tower"
+    case blameInTower = "blame_in_tower"
+
+    /// Select Tab 1 to 8 and Select Last Tab, in order: the tab each goes to is its place here (9 for the last).
+    static let selectTabByNumber: [ConfigKeyCommand] = [
+        .selectTab1, .selectTab2, .selectTab3, .selectTab4, .selectTab5, .selectTab6, .selectTab7, .selectTab8, .selectLastTab,
+    ]
+
+    /// Whether the command is for the terminal too, so its keybind still works while the
+    /// terminal has focus even without ⌘. Other keybinds without ⌘ are left to the shell.
+    var worksInTerminal: Bool {
+        switch self {
+        case .toggleTerminal, .newTerminal, .clearTerminal, .selectNextTab, .selectPreviousTab: true
+        default: false
+        }
+    }
+
+    /// Whether the keybind, while the terminal has focus, goes to the shell rather than to
+    /// this command: it has no ⌘, so it may be a key the shell uses (⌃R, ⌃G).
+    func leavesToShell(_ keybind: Keybind) -> Bool {
+        !worksInTerminal && !keybind.modifiers.contains(.command)
+    }
+}
+
+// MARK: SystemKeyCommand
+
+/// A shortcut that doesn't come from `AppCommands`, so it can't change: a menu item
+/// from macOS or from SwiftUI's `TextEditingCommands`, or a key a view handles itself.
+/// Listed so a keybind can't take its shortcut. The Window menu's tiling items, bound
+/// only with the Globe key, are left out: the recorder can't record that key.
+enum SystemKeyCommand: String, CaseIterable, Identifiable {
+    
+    var id: String {
+        self.rawValue
+    }
+    
+    // Based menu
+    case hide
+    case hideOthers
+    case quit
+    case quitAndKeepWindows
+    // Edit menu
+    case undo
+    case redo
+    case cut
+    case copy
+    case paste
+    case selectAll
+    case find
+    case findAndReplace
+    case findNext
+    case findPrevious
+    case useSelectionForFind
+    case jumpToSelection
+    case showSpellingAndGrammar
+    case checkDocumentNow
+    case emojiAndSymbols
+    // View menu
+    case showAllTabs
+    case enterFullScreen
+    // Window menu
+    case minimize
+    case minimizeAll
+    // Apple menu
+    case forceQuit
+    case forceQuitBased
+    case lockScreen
+    case logOut
+    case logOutNow
+    // Help menu
+    case help
+    // Handled by views, which get keys after the menus do.
+    case commit
+    // Home-row twins of the arrows (`HomeRowKeys.swift`); a menu key equivalent would take them first.
+    case listNext
+    case listPrevious
+    case treeOpenFolder
+    case treeCloseFolder
+    // The file tree's own keys, when it has the keyboard (`FileTreeView.swift`).
+    case treeRevealInFinder
+    case treeCopyPath
+    case treeCopyRelativePath
+    
+    var title: String {
+        switch self {
+        case .hide: "Hide Based"
+        case .hideOthers: "Hide Others"
+        case .quit: "Quit Based"
+        case .quitAndKeepWindows: "Quit and Keep Windows"
+        case .undo: "Undo"
+        case .redo: "Redo"
+        case .cut: "Cut"
+        case .copy: "Copy"
+        case .paste: "Paste"
+        case .selectAll: "Select All"
+        case .find: "Find"
+        case .findAndReplace: "Find and Replace"
+        case .findNext: "Find Next"
+        case .findPrevious: "Find Previous"
+        case .useSelectionForFind: "Use Selection for Find"
+        case .jumpToSelection: "Jump to Selection"
+        case .showSpellingAndGrammar: "Show Spelling and Grammar"
+        case .checkDocumentNow: "Check Document Now"
+        // Shown as 🌐E, but ⌃⌘Space still works.
+        case .emojiAndSymbols: "Emoji & Symbols"
+        case .showAllTabs: "Show All Tabs"
+        // Shown as 🌐F, but ⌃⌘F still works.
+        case .enterFullScreen: "Enter Full Screen"
+        case .minimize: "Minimize"
+        case .minimizeAll: "Minimize All"
+        case .forceQuit: "Force Quit"
+        case .forceQuitBased: "Force Quit Based"
+        case .lockScreen: "Lock Screen"
+        case .logOut: "Log Out"
+        case .logOutNow: "Log Out Without Asking"
+        case .help: "Based Help"
+        case .commit: "Commit (in the commit message)"
+        case .listNext: "Moves down in lists, as ↓"
+        case .listPrevious: "Moves up in lists, as ↑"
+        case .treeOpenFolder: "Moves in lists, as → (opens a folder in the file tree)"
+        case .treeCloseFolder: "Moves in lists, as ← (closes a folder in the file tree)"
+        case .treeRevealInFinder: "Reveal in Finder (in the file tree)"
+        case .treeCopyPath: "Copy Path (in the file tree), Match Case (in find)"
+        case .treeCopyRelativePath: "Copy Relative Path (in the file tree)"
+        }
+    }
+    
+    var keybind: Keybind {
+        switch self {
+        case .hide: .init(key: "h", modifiers: .command)!
+        case .hideOthers: .init(key: "h", modifiers: [.option, .command])!
+        case .quit: .init(key: "q", modifiers: .command)!
+        case .quitAndKeepWindows: .init(key: "q", modifiers: [.option, .command])!
+        case .undo: .init(key: "z", modifiers: .command)!
+        case .redo: .init(key: "z", modifiers: [.shift, .command])!
+        case .cut: .init(key: "x", modifiers: .command)!
+        case .copy: .init(key: "c", modifiers: .command)!
+        case .paste: .init(key: "v", modifiers: .command)!
+        case .selectAll: .init(key: "a", modifiers: .command)!
+        case .find: .init(key: "f", modifiers: .command)!
+        case .findAndReplace: .init(key: "f", modifiers: [.option, .command])!
+        case .findNext: .init(key: "g", modifiers: .command)!
+        case .findPrevious: .init(key: "g", modifiers: [.shift, .command])!
+        case .useSelectionForFind: .init(key: "e", modifiers: .command)!
+        case .jumpToSelection: .init(key: "j", modifiers: .command)!
+        case .showSpellingAndGrammar: .init(key: ":", modifiers: .command)!
+        case .checkDocumentNow: .init(key: ";", modifiers: .command)!
+        case .emojiAndSymbols: .init(key: .space, modifiers: [.control, .command])!
+        case .showAllTabs: .init(key: "\\", modifiers: [.shift, .command])!
+        case .enterFullScreen: .init(key: "f", modifiers: [.control, .command])!
+        case .minimize: .init(key: "m", modifiers: .command)!
+        case .minimizeAll: .init(key: "m", modifiers: [.option, .command])!
+        case .forceQuit: .init(key: .escape, modifiers: [.option, .command])!
+        case .forceQuitBased: .init(key: .escape, modifiers: [.option, .shift, .command])!
+        case .lockScreen: .init(key: "q", modifiers: [.control, .command])!
+        case .logOut: .init(key: "q", modifiers: [.shift, .command])!
+        case .logOutNow: .init(key: "q", modifiers: [.option, .shift, .command])!
+        case .help: .init(key: "?", modifiers: .command)!
+        case .commit: .init(key: .return, modifiers: .command)!
+        case .listNext: .init(key: "n", modifiers: .control)!
+        case .listPrevious: .init(key: "p", modifiers: .control)!
+        case .treeOpenFolder: .init(key: "f", modifiers: .control)!
+        case .treeCloseFolder: .init(key: "b", modifiers: .control)!
+        case .treeRevealInFinder: .init(key: "r", modifiers: .command)!
+        case .treeCopyPath: .init(key: "c", modifiers: [.option, .command])!
+        case .treeCopyRelativePath: .init(key: "c", modifiers: [.option, .shift, .command])!
+        }
+    }
+}

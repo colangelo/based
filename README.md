@@ -1,0 +1,207 @@
+# Based
+
+Based (Basic Editor) is a lightweight macOS code editor and document viewer, and the
+base for internal macOS apps. Open a folder, find files fast, edit with syntax
+highlighting, and preview Markdown, HTML and CSV. Images, PDFs and video open beside
+your code, all in a native SwiftUI and AppKit app.
+
+Needs macOS 26 or later.
+
+## Features
+
+- **Projects.** Open a folder to get a window with a file tree. Files and folders
+  your `.gitignore` excludes are dimmed, and the tree updates as files change on disk.
+  Create, rename and move files to the Trash right in the tree, and filter it as you type.
+- **A window with just an editor.** ⇧⌘N, or `based` in a terminal with no arguments, opens a
+  window with one empty tab, no folder and the sidebar hidden, like a new Sublime Text window. When
+  you save, you choose a folder and a name, and the window becomes the project window of that folder
+  (⌘B shows its tree, with the file selected). If that folder is already open, the file opens
+  there instead. Until then ⌘B shows a sidebar with Open Folder, which opens a folder in the same
+  window, keeping your tabs.
+- **Git.** In a git repository, changed files carry a letter in the tree
+  (M for modified, U for untracked and so on) and the status bar names the branch.
+  The Source Control panel lists every changed file; select one to see its changes
+  inline or side by side, with the words that changed marked. Stage whole files or
+  single changes, write a message and commit (or amend or undo the last commit),
+  then fetch, pull and push. The branch name opens a list you can search to switch,
+  create, merge, rename or delete branches, and changes can be discarded or stashed.
+  When a merge or rebase stops for conflicts, the panel offers to continue or abort
+  and the editor offers to accept either side. Below the changes is the branch's
+  history, or one file's: open a commit to see its files and what it did to each.
+  Line Blame in the View menu shows who last changed the line you're on. The Tower menu
+  still hands the project or a file to Tower.
+- **A file tree that keeps its bearings.** Scrolled deep into a project, the folders
+  that contain the rows you're looking at stay pinned at the top. Folders show their
+  Finder icons, so custom icons and packages such as `.xcodeproj` look like what they are. Files show
+  their language's icon, Justfiles and Dockerfiles included, and CSV, images and videos theirs.
+- **Quick Open and project search.** Jump to any file with fuzzy matching, or search
+  the text of every file in the project.
+- **Tabs.** Drag tabs to reorder them, step through them with ⌃Tab, and close one with
+  a middle click. With more tabs than fit, a mouse wheel scrolls the tab bar.
+  Right-click a tab to reveal its file in the explorer or in Finder, to copy its path, or to
+  reload it from disk (File › Reload from Disk, ⌥⌘R).
+- **Split panes.** Split the editor to the right or downwards, as often as you like, to
+  see files side by side, or two places in one file: a new pane opens on the file you're
+  in, and an edit in one pane shows in the other. ⌥-click a file in the explorer to
+  open it in a new pane. Each pane has its own tabs: drag a tab onto another pane to
+  move it there, and drag the line between two panes to resize them. Preview a
+  Markdown file in one pane while you write it in the other.
+- **Syntax highlighting** for 28 languages, including Swift, JavaScript, TypeScript,
+  Python, Go, Rust, C, C++, Java, Kotlin, Dart, HTML, CSS, JSON, YAML and Markdown. Diff and
+  patch files show added lines in green and removed lines in red.
+- **Ten color themes**, each with a light and a dark palette: Atom One, GitHub,
+  Xcode, Solarized, Catppuccin, Gruvbox, Tokyo Night, Rosé Pine, Dracula and Palenight
+  High Contrast (which brings its own navy background), and an accent color of your choice.
+- **A color for each window**, so two projects are told apart at a glance: a ring round
+  the window, a band along its top, a colored status bar, a light tint, or a ring that
+  marks the focused window. A window has no color until you give it one from the dot in the
+  sidebar's header (or Window › Window Color…): a swatch, any color, an HTML `#RRGGBB`, a
+  random one, or an automatic one picked from the project's path. Based remembers it per
+  project. Settings › Fonts & Colors has the same controls (pick the window from a list)
+  and the style and its width, or for the status bar and the tint a strength (Min, Med, High, Max).
+  A pane with no text status bar (an empty editor, an image, a PDF, a video, a preview) shows a
+  small bubble in the same corner with the folder, the git branch and the Quick Open key, so the
+  status bar style marks every window.
+- **A choice of app icon.** Based's icon is a "B" with a cursor on a paper tile. In Settings ›
+  General, set four things for the Dock and the app switcher: the theme (system, light, dark,
+  or black), the cursor's color, and the letter's weight and font, with a
+  preview of the result. The Dock keeps it after Based quits, through a Dock tile plug-in as Rex
+  does; Finder keeps the standard icon.
+- **Your fonts.** Choose the editor's font, its weight and size, and set the sidebar's
+  text size on its own, in Settings › Fonts & Colors.
+- **A cursor of your own.** In Settings › Editor, choose the text cursor's shape (bar, block or
+  underline, or the standard bar in the editor and block in the terminal; a block is solid and as tall as a letter, with the letter under it in reverse, as a terminal draws it), how fast it blinks, its color (the text's, the accent or one of your own), and a trail (it slides in the editor, or Comet: a glowing streak from the old place to the new one that fades tail first in a fifth of a second, drawn over the whole window, so it crosses panes, the editor and the terminal), with a live
+  preview. The terminal follows the shape and the blink, and can keep your shape when a program asks
+  for another. While every choice is left as it is, the editor keeps the macOS cursor.
+- **Markdown preview**, with highlighted code blocks.
+- **CSV preview.** See `.csv` and `.tsv` files as a table.
+- **HTML preview.** `.html` files render as in a browser, with their styles and images,
+  and with your unsaved changes. Scripts are off until you allow them for the file in
+  the shield menu (or View › Run Scripts in Preview).
+- **Images, PDFs and video.** Images, PDF files and videos open in their own tabs
+  instead of as binary files. Animated GIFs, PNGs and WebPs play, a password-protected
+  PDF asks for its password, and each tab keeps its place in its video.
+- **Editing tools.** Line numbers, indent guides, rulers at the columns you choose (80,
+  or 80 and 120), an optional minimap, word wrap, go to line, toggle comment, moving or
+  duplicating lines, and find and replace in a VS Code-style widget (⌘F).
+- **File and project statistics.** The status bubble brightens under the pointer, with a halo in
+  the window's color; its ⓘ (or Edit › File Statistics…) shows the file's lines, code, comments,
+  blanks, words, characters and bytes, and a tokei-style table of the project by language.
+- **Settings as a file.** Every setting is also in `~/.config/based/settings.toml`, one
+  commented line each: edit it in Based (Based › Open Settings File) or anywhere else and
+  it applies at once; a change in Settings writes it back.
+- **Search in Settings.** A field at the top of Settings' sidebar finds a setting by its name, its section,
+  its pane or a word like "dark", "caret" or "tab size", and each keybind by its command. ⌘F goes to the field
+  (typing a letter in the pane list starts a search too); ↑/↓ or ⌃N/⌃P pick a result, Return opens its pane
+  at that setting, glowing for a moment, with the keyboard on its control; Esc clears the field, then closes Settings.
+- **A terminal under the editor.** ⌃`, or the button at the end of the tab bar,
+  opens your shell in the project's folder, in a card of its own below the editor.
+  Open as many as you need with ⌃⇧` or the card's + button: each gets a tab in the
+  card's header, which you can drag to another place in the row. It runs on
+  [libghostty](https://lib.ghostty.org), the terminal emulator inside Ghostty, so
+  full-screen programs, true color and the mouse work as they do there. It follows
+  the editor's font, and light and dark mode. ⌘-click a web address to open it, or
+  a file's path to open the file in a tab, at the line a compiler or a search
+  printed after it.
+- **Picks up where you left off.** Projects reopen their tabs, and recent projects
+  are on the welcome window.
+- **A reader for Markdown and HTML.** A `.md` or `.html` file opened from Finder or
+  `open` gets a reader window: the rendered page, no sidebar, no terminal; files from
+  the same folder share it as tabs. Files from outside start with scripts and remote
+  content blocked; the shield menu in the title bar allows them per file.
+- **Works with Finder.** Use Open With, drop files on the Dock icon, or run
+  `open -a Based <path>`. Drag a file or folder out of the sidebar, or the project's
+  folder icon from beside its name, to hand it to Terminal, Finder or another app.
+
+## Keyboard shortcuts
+
+These are the defaults. Settings › Keybinds switches to the VS Code or Xcode preset, or records your own keys for
+any command, warns when one would clash with another command, and works on any keyboard layout; menus, tooltips and
+the command palette (⇧⌘P) show your current keys.
+
+| Shortcut | Action |
+|---|---|
+| ⇧⌘N | New window: an empty editor, no folder, until the first save |
+| ⇧⌘1 | The Welcome window |
+| ⌥⌘N | New folder in the file tree |
+| ⌘P | Quick Open |
+| ⇧⌘P | Command palette: every command, including those with no key |
+| ⇧⌘F | Find in Project; ⌥⌘C there toggles Match Case, ←/→ fold a file's matches |
+| ⌥⌘J | Filter files in the tree |
+| ⌘L | Go to Line |
+| ⌃⇧G | Source Control (changed files, commit, branches, history), with the keyboard in the commit message; Esc goes back to the editor |
+| Source Control › Switch Branch… | The branch picker: ↑/↓ or ⌃N/⌃P to pick, Return to switch, ⌘Return for a new branch, ⌥Return to merge, ⌘⌫ to delete, ⌘R to rename |
+| ⌥⌘D | Show or hide the active file's changes |
+| ⌃⇧H | The active file's history |
+| ⌃⇧B | Line Blame in the status bar |
+| ⌃⌘G / ⌃⌘H / ⌃⌘B | Show the project, its history or the file's blame in Tower |
+| ⇧⌘V | Toggle Markdown, CSV or HTML preview |
+| ⌘B | Show or hide the sidebar |
+| ⇧⌘E | The file tree, with the keyboard in it; from there, hide the sidebar and go back to the editor |
+| ⌥Return in the file tree | Open the selected file in a new pane (Return renames) |
+| ⇧⌘J / ⇧⌘R | Reveal the active file in the tree / refresh the tree |
+| ⌃` | Show the terminal, or hide it from there |
+| ⌃⇧` | New terminal |
+| ⌘K | Clear the terminal |
+| ⌃Tab / ⌃⇧Tab | Select the next or previous tab (also ⇧⌘] / ⇧⌘[); from a terminal, the terminals' tabs |
+| ⌘1 … ⌘8 / ⌘9 | Select the first to eighth tab, or the last (⌃1 … ⌃9 in the VS Code and Xcode presets) |
+| ⌥⇧⌘[ / ⌥⇧⌘] | Move the tab left or right |
+| ⌥⌘W / ⇧⌘T | Close the other tabs / reopen the last closed tab |
+| ⌥⌘1 | Back to the editor from the sidebar or the terminal |
+| ⌘1 … ⌘5 in Settings | General, Keybinds, Fonts & Colors, Editor, About |
+| ⌘F in Settings | Search Settings: ↑/↓ or ⌃N/⌃P to pick, Return to open, Esc to clear, then close |
+| ⌘D / ⇧⌘D | Split the editor to the right or downwards (in the file tree ⌘D still duplicates the file) |
+| ⌥⌘→ / ⌥⌘← | Go to the next or previous pane |
+| ⌃⌘W / ⌃⌥⌘W | Close the pane, or every other pane, keeping their tabs |
+| ⌥⌘R | Reload the file from disk (also in the tab's and the file tree's right-click menu) |
+| ⌘/ | Toggle comment |
+| ⌥↑ / ⌥↓ | Move lines up or down |
+| ⇧⌥↑ / ⇧⌥↓ | Duplicate lines up or down |
+| ⌥Z | Word wrap |
+| ⌘+ / ⌘− / ⌘0 | Increase, decrease or reset the font size |
+| ⌥⌘T | Next appearance: System, Light, Dark |
+
+## Installing
+
+Download `Based-<version>.zip` from the latest [release](https://github.com/colangelo/based/releases), unzip it
+and move `Based.app` to Applications. The app is ad-hoc signed and not notarized, so on first launch macOS says it
+can't check it: open System Settings › Privacy & Security and click **Open Anyway**. A build from a
+release doesn't update itself; new versions are published as releases.
+
+## Building from source
+
+You need Xcode 27 or later and [just](https://just.systems).
+
+| Command | What it does |
+|---|---|
+| `just build` | Release build, ad-hoc signed |
+| `just install` | Build, then replace `~/Applications/Based.app` |
+| `just version` | Print the version |
+
+The terminal library (libghostty-vt) is downloaded at build time and checked against a pinned checksum.
+
+## Issues
+
+Bug reports and ideas are welcome as [GitHub issues](https://github.com/colangelo/based/issues). Development
+happens in a private tracker; what's taken from an issue is copied there, so a reply here can be slow.
+
+## Origins
+
+Based combines two editors: an unpublished macOS editor that Alfredo Colangelo wrote in 2025, and
+[Silica](https://github.com/dqhieu/Silica) by Dinh Quang Hieu (MIT). Silica's later changes are still
+brought over, one commit at a time.
+
+## License
+
+Based is under the MIT License: see [LICENSE](LICENSE), which also carries Silica's MIT notice.
+
+## Third-party licenses
+
+Based includes
+[Silica](https://github.com/dqhieu/Silica),
+[swift-markdown](https://github.com/swiftlang/swift-markdown),
+[swift-cmark](https://github.com/swiftlang/swift-cmark),
+[Sparkle](https://sparkle-project.org) and
+[libghostty-vt](https://lib.ghostty.org). The app icon's letters are drawn from Iosevka, JetBrains Mono,
+Geist Mono, Monaspace Xenon and Kode Mono (SIL Open Font License 1.1), and ship as images. The licenses
+are in `Based/Resources/Licenses` and in Settings › About.

@@ -1,0 +1,45 @@
+import AppKit
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // The settings file first, then the appearance it may set, before any window shows, so none flashes in
+        // the other appearance.
+        SettingsFile.shared.start()
+        EditorSettings.shared.applyAppearance()
+        // No macOS window tabs: files have their own tabs, a new window tab would be a window without a
+        // project, and the tab bar would cover the top of the sidebar, which sits in the title bar. This
+        // also drops Show Tab Bar and the like from the menus, whatever "Prefer tabs" says in System
+        // Settings.
+        NSWindow.allowsAutomaticWindowTabbing = false
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        CLIBridge.shared.start()
+        AppIconChoice.shared.apply()
+    }
+
+    /// The `based` command brings Based forward with `open -a` after its request; that reopen must not add the
+    /// Welcome window while the project's window is still on its way.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        !CLIBridge.shared.isRightAfterOpen
+    }
+
+    /// Files and folders from Finder's Open With, the Dock icon or `open -a`.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        ExternalOpener.shared.open(urls)
+    }
+
+    /// Quitting asks about unsaved files in each project window first, in a sheet,
+    /// so the answer comes back later.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard UnsavedChangesGuard.GuardView.hasUnsavedChanges else {
+            OpenWindowsStore.shared.freeze()
+            return .terminateNow
+        }
+        UnsavedChangesGuard.GuardView.confirmQuitting { proceed in
+            if proceed { OpenWindowsStore.shared.freeze() }
+            NSApp.reply(toApplicationShouldTerminate: proceed)
+        }
+        return .terminateLater
+    }
+}

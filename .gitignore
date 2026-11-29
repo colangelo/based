@@ -1,0 +1,41 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Xcode user state
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+*.xccheckout
+
+# Build output
+build/
+DerivedData/
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Swift Package Manager
+.build/
+.swiftpm/
+Packages/
+
+# Signing secrets: exported Sparkle keys, certificates, App Store Connect API keys.
+# These belong in the Keychain or a password manager, never in the repository.
+*private-key*
+*.p12
+*.p8
+
+# Launch video (Remotion project, screenshots and renders), and the config
+# that starts its preview
+/video/
+/.claude/launch.json
+
+# Editors
+.vscode/
+.idea/
+*.swp

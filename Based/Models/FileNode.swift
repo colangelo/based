@@ -1,0 +1,135 @@
+import Foundation
+import Observation
+
+/// A file or folder in the explorer tree. Folder contents load lazily on expand.
+@Observable
+final class FileNode: Identifiable {
+    let url: URL
+    let name: String
+    /// A link to a folder is a folder: this follows the link.
+    let isDirectory: Bool
+    /// Whether this is a symbolic link, and where it leads.
+    let link: LinkState
+    /// Path from the project root, "" for the root itself; used to match ignore rules.
+    let relativePath: String
+
+    /// Matched by a .gitignore rule, itself or through an ignored parent folder.
+    private(set) var isIgnored: Bool
+    /// Dims dotfiles. Off in a git repository, where its ignore rules decide what's
+    /// dimmed and tracked dotfolders such as `.github` are part of the project.
+    private let dimsDotfiles: Bool
+    /// Ignore rules in effect for this node's parent folder.
+    @ObservationIgnored private var inheritedRules: GitIgnoreStack
+    /// Ignore rules for this folder's children: inherited ones plus its own .gitignore.
+    @ObservationIgnored private var childRules: GitIgnoreStack?
+
+    /// `nil` until the folder has been expanded for the first time.
+    private(set) var children: [FileNode]?
+    var isExpanded = false {
+        didSet { if isExpanded { loadChildrenIfNeeded() } }
+    }
+
+    var id: URL { url }
+
+    /// Shown dimmed in the tree: gitignored items, broken links, and outside a git repository,
+    /// dotfiles (which Finder hides).
+    var isDimmed: Bool { isIgnored || link.isBroken || (dimsDotfiles && name.hasPrefix(".")) }
+
+    /// The project root, with the repository's `.git/info/exclude` rules.
+    convenience init(root url: URL) {
+        let rules = GitIgnoreStack()
+            .adding(GitIgnoreFile(base: "", url: url.appending(path: ".git/info/exclude")))
+        let isRepository = FileManager.default.fileExists(atPath: url.appending(path: ".git").path(percentEncoded: false))
+        self.init(
+            url: url, isDirectory: true, link: .none, relativePath: "", isIgnored: false,
+            dimsDotfiles: !isRepository, inheritedRules: rules
+        )
+    }
+
+    private init(
+        url: URL, isDirectory: Bool, link: LinkState, relativePath: String, isIgnored: Bool,
+        dimsDotfiles: Bool, inheritedRules: GitIgnoreStack
+    ) {
+        self.url = url
+        self.name = url.lastPathComponent
+        self.isDirectory = isDirectory
+        self.link = link
+        self.relativePath = relativePath
+        self.isIgnored = isIgnored
+        self.dimsDotfiles = dimsDotfiles
+        self.inheritedRules = inheritedRules
+    }
+
+    func loadChildrenIfNeeded() {
+        guard isDirectory, children == nil else { return }
+        children = contents()
+    }
+
+    /// Re-reads every loaded folder, keeping existing nodes (and their expansion state).
+    /// Ignore rules are re-read too, so editing a .gitignore updates the dimming.
+    func reload() {
+        guard isDirectory, let old = children else { return }
+        childRules = nil
+        let existing = Dictionary(old.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
+        let fresh = contents().map { node in
+            // A link that now leads elsewhere (or nowhere) is a different node.
+            guard let kept = existing[node.url], kept.link == node.link, kept.isDirectory == node.isDirectory
+            else { return node }
+            kept.isIgnored = node.isIgnored
+            kept.inheritedRules = node.inheritedRules
+            return kept
+        }
+        children = fresh
+        fresh.forEach { $0.reload() }
+    }
+
+    func collapseAll() {
+        children?.forEach {
+            $0.isExpanded = false
+            $0.collapseAll()
+        }
+    }
+
+    private static let hiddenNames: Set<String> = [".DS_Store", ".git"]
+
+    private func rulesForChildren() -> GitIgnoreStack {
+        if let childRules { return childRules }
+        let rules = inheritedRules.adding(GitIgnoreFile(base: relativePath, url: url.appending(path: ".gitignore")))
+        childRules = rules
+        return rules
+    }
+
+    private func contents() -> [FileNode] {
+        // By path, not by URL: the URL form refuses a link to a folder ("Not a directory"),
+        // and the children belong under the link's own path either way.
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: url.path(percentEncoded: false))) ?? []
+        let urls = names.map { url.appending(path: $0, directoryHint: .notDirectory) }
+        let rules = rulesForChildren()
+
+        return urls
+            .filter { !Self.hiddenNames.contains($0.lastPathComponent) }
+            .map { childURL in
+                let (link, isDir) = LinkState.read(childURL)
+                let normalized = URL(
+                    filePath: childURL.path(percentEncoded: false),
+                    directoryHint: isDir ? .isDirectory : .notDirectory
+                )
+                let name = childURL.lastPathComponent
+                let path = relativePath.isEmpty ? name : relativePath + "/" + name
+                return FileNode(
+                    url: normalized,
+                    isDirectory: isDir,
+                    link: link,
+                    relativePath: path,
+                    // git sees a link as a file, so a `dir/` rule doesn't match it.
+                    isIgnored: isIgnored || rules.isIgnored(path, isDirectory: isDir && !link.isLink),
+                    dimsDotfiles: dimsDotfiles,
+                    inheritedRules: rules
+                )
+            }
+            .sorted { lhs, rhs in
+                if lhs.isDirectory != rhs.isDirectory { return lhs.isDirectory }
+                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            }
+    }
+}

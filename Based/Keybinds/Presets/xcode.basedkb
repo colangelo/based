@@ -1,0 +1,583 @@
+{
+    "version": 1,
+    "id": "xcode",
+    "title": "Xcode",
+    "fixed": [
+        {
+            "id": "settings",
+            "title": "Settings",
+            "key": ",",
+            "mods": [
+                "cmd"
+            ]
+        },
+        {
+            "id": "new_file",
+            "title": "New File",
+            "key": "n",
+            "mods": [
+                "cmd"
+            ]
+        },
+        {
+            "id": "open",
+            "title": "Open…",
+            "key": "o",
+            "mods": [
+                "cmd"
+            ]
+        },
+        {
+            "id": "save",
+            "title": "Save",
+            "key": "s",
+            "mods": [
+                "cmd"
+            ]
+        },
+        {
+            "id": "save_as",
+            "title": "Save As…",
+            "key": "s",
+            "mods": [
+                "shift",
+                "cmd"
+            ]
+        },
+        {
+            "id": "save_all",
+            "title": "Save All",
+            "key": "s",
+            "mods": [
+                "opt",
+                "cmd"
+            ]
+        },
+        {
+            "id": "close_tab",
+            "title": "Close Tab",
+            "key": "w",
+            "mods": [
+                "cmd"
+            ]
+        },
+        {
+            "id": "close_window",
+            "title": "Close Window",
+            "key": "w",
+            "mods": [
+                "shift",
+                "cmd"
+            ]
+        },
+        {
+            "id": "indent",
+            "title": "Indent",
+            "key": "]",
+            "mods": [
+                "cmd"
+            ]
+        },
+        {
+            "id": "outdent",
+            "title": "Outdent",
+            "key": "[",
+            "mods": [
+                "cmd"
+            ]
+        }
+    ],
+    "configurable": [
+        {
+            "id": "new_window",
+            "title": "New Window",
+            "key": "n",
+            "mods": [
+                "shift",
+                "cmd"
+            ]
+        },
+        {
+            "id": "new_folder",
+            "title": "New Folder",
+            "key": "n",
+            "mods": [
+                "opt",
+                "cmd"
+            ]
+        },
+        {
+            "id": "quick_open",
+            "title": "Quick Open",
+            "key": "o",
+            "mods": [
+                "shift",
+                "cmd"
+            ]
+        },
+        {
+            "id": "command_palette",
+            "title": "Command Palette",
+            "key": "a",
+            "mods": [
+                "shift",
+                "cmd"
+            ]
+        },
+        {
+            "id": "welcome_window",
+            "title": "Welcome Window",
+            "key": "1",
+            "mods": [
+                "shift",
+                "cmd"
+            ]
+        },
+        {
+            "id": "toggle_sidebar",
+            "title": "Show or Hide Sidebar",
+            "key": "0",
+            "mods": [
+                "cmd"
+            ]
+        },
+        {
+            "id": "explorer",
+            "title": "Explorer",
+            "key": "1",
+            "mods": [
+                "cmd"
+            ]
+        },
+        {
+            "id": "focus_editor",
+            "title": "Editor",
+            "key": "1",
+            "mods": [
+                "opt",
+                "cmd"
+            ]
+        },
+        {
+            "id": "find_in_project",
+            "title": "Find in Project",
+            "key": "f",
+            "mods": [
+                "shift",
+                "cmd"
+            ]
+        },
+        {
+            "id": "source_control",
+            "title": "Source Control",
+            "key": "2",
+            "mods": [
+                "cmd"
+            ]
+        },
+        {
+            "id": "filter_tree_files",
+            "title": "Filter Files",
+            "key": "j",
+            "mods": [
+                "opt",
+                "cmd"
+            ]
+        },
+        {
+            "id": "refresh_explorer",
+            "title": "Refresh Explorer",
+            "key": "r",
+            "mods": [
+                "shift",
+                "cmd"
+            ]
+        },
+        {
+            "id": "reveal_in_explorer",
+            "title": "Reveal in Explorer",
+            "key": "j",
+            "mods": [
+                "shift",
+                "cmd"
+            ]
+        },
+        {
+            "id": "toggle_terminal",
+            "title": "Show or Hide Terminal",
+            "key": "y",
+            "mods": [
+                "shift",
+                "cmd"
+            ]
+        },
+        {
+            "id": "new_terminal",
+            "title": "New Terminal",
+            "key": "c",
+            "mods": [
+                "shift",
+                "cmd"
+            ]
+        },
+        {
+            "id": "clear_terminal",
+            "title": "Clear Terminal",
+            "key": "k",
+            "mods": [
+                "cmd"
+            ]
+        },
+        {
+            "id": "toggle_preview",
+            "title": "Show or Hide Preview",
+            "key": "⏎",
+            "mods": [
+                "opt",
+                "cmd"
+            ]
+        },
+        {
+            "id": "toggle_changes",
+            "title": "Show or Hide Changes",
+            "key": "⏎",
+            "mods": [
+                "opt",
+                "shift",
+                "cmd"
+            ]
+        },
+        {
+            "id": "file_history",
+            "title": "Show File History",
+            "key": "h",
+            "mods": [
+                "ctrl",
+                "shift"
+            ]
+        },
+        {
+            "id": "line_blame",
+            "title": "Line Blame",
+            "key": "b",
+            "mods": [
+                "ctrl",
+                "shift"
+            ]
+        },
+        {
+            "id": "select_next_tab",
+            "title": "Select Next Tab",
+            "key": "]",
+            "mods": [
+                "shift",
+                "cmd"
+            ]
+        },
+        {
+            "id": "select_previous_tab",
+            "title": "Select Previous Tab",
+            "key": "[",
+            "mods": [
+                "shift",
+                "cmd"
+            ]
+        },
+        {
+            "id": "select_tab_1",
+            "title": "Select Tab 1",
+            "key": "1",
+            "mods": [
+                "ctrl"
+            ]
+        },
+        {
+            "id": "select_tab_2",
+            "title": "Select Tab 2",
+            "key": "2",
+            "mods": [
+                "ctrl"
+            ]
+        },
+        {
+            "id": "select_tab_3",
+            "title": "Select Tab 3",
+            "key": "3",
+            "mods": [
+                "ctrl"
+            ]
+        },
+        {
+            "id": "select_tab_4",
+            "title": "Select Tab 4",
+            "key": "4",
+            "mods": [
+                "ctrl"
+            ]
+        },
+        {
+            "id": "select_tab_5",
+            "title": "Select Tab 5",
+            "key": "5",
+            "mods": [
+                "ctrl"
+            ]
+        },
+        {
+            "id": "select_tab_6",
+            "title": "Select Tab 6",
+            "key": "6",
+            "mods": [
+                "ctrl"
+            ]
+        },
+        {
+            "id": "select_tab_7",
+            "title": "Select Tab 7",
+            "key": "7",
+            "mods": [
+                "ctrl"
+            ]
+        },
+        {
+            "id": "select_tab_8",
+            "title": "Select Tab 8",
+            "key": "8",
+            "mods": [
+                "ctrl"
+            ]
+        },
+        {
+            "id": "select_last_tab",
+            "title": "Select Last Tab",
+            "key": "9",
+            "mods": [
+                "ctrl"
+            ]
+        },
+        {
+            "id": "move_tab_left",
+            "title": "Move Tab Left",
+            "key": "[",
+            "mods": [
+                "opt",
+                "shift",
+                "cmd"
+            ]
+        },
+        {
+            "id": "move_tab_right",
+            "title": "Move Tab Right",
+            "key": "]",
+            "mods": [
+                "opt",
+                "shift",
+                "cmd"
+            ]
+        },
+        {
+            "id": "close_other_tabs",
+            "title": "Close Other Tabs",
+            "key": "w",
+            "mods": [
+                "opt",
+                "cmd"
+            ]
+        },
+        {
+            "id": "reopen_closed_tab",
+            "title": "Reopen Closed Tab",
+            "key": "t",
+            "mods": [
+                "shift",
+                "cmd"
+            ]
+        },
+        {
+            "id": "reload_from_disk",
+            "title": "Reload from Disk",
+            "key": "r",
+            "mods": [
+                "opt",
+                "cmd"
+            ]
+        },
+        {
+            "id": "split_right",
+            "title": "Split Right",
+            "key": "t",
+            "mods": [
+                "ctrl",
+                "cmd"
+            ]
+        },
+        {
+            "id": "split_down",
+            "title": "Split Down",
+            "key": "t",
+            "mods": [
+                "ctrl",
+                "opt",
+                "cmd"
+            ]
+        },
+        {
+            "id": "focus_next_pane",
+            "title": "Focus Next Pane",
+            "key": "→",
+            "mods": [
+                "opt",
+                "cmd"
+            ]
+        },
+        {
+            "id": "focus_previous_pane",
+            "title": "Focus Previous Pane",
+            "key": "←",
+            "mods": [
+                "opt",
+                "cmd"
+            ]
+        },
+        {
+            "id": "close_pane",
+            "title": "Close Pane",
+            "key": "w",
+            "mods": [
+                "ctrl",
+                "cmd"
+            ]
+        },
+        {
+            "id": "close_other_panes",
+            "title": "Close Other Panes",
+            "key": "w",
+            "mods": [
+                "ctrl",
+                "opt",
+                "cmd"
+            ]
+        },
+        {
+            "id": "go_to_line",
+            "title": "Go to Line",
+            "key": "l",
+            "mods": [
+                "cmd"
+            ]
+        },
+        {
+            "id": "toggle_comment",
+            "title": "Toggle Comment",
+            "key": "/",
+            "mods": [
+                "cmd"
+            ]
+        },
+        {
+            "id": "move_line_up",
+            "title": "Move Line Up",
+            "key": "[",
+            "mods": [
+                "opt",
+                "cmd"
+            ]
+        },
+        {
+            "id": "move_line_down",
+            "title": "Move Line Down",
+            "key": "]",
+            "mods": [
+                "opt",
+                "cmd"
+            ]
+        },
+        {
+            "id": "duplicate_line_up",
+            "title": "Duplicate Line Up",
+            "key": "↑",
+            "mods": [
+                "opt",
+                "shift"
+            ]
+        },
+        {
+            "id": "duplicate_line_down",
+            "title": "Duplicate Line Down",
+            "key": "↓",
+            "mods": [
+                "opt",
+                "shift"
+            ]
+        },
+        {
+            "id": "toggle_word_wrap",
+            "title": "Word Wrap",
+            "key": "z",
+            "mods": [
+                "opt"
+            ]
+        },
+        {
+            "id": "next_appearance",
+            "title": "Next Appearance",
+            "key": "t",
+            "mods": [
+                "opt",
+                "cmd"
+            ]
+        },
+        {
+            "id": "increase_font_size",
+            "title": "Increase Font Size",
+            "key": "+",
+            "mods": [
+                "cmd"
+            ]
+        },
+        {
+            "id": "decrease_font_size",
+            "title": "Decrease Font Size",
+            "key": "-",
+            "mods": [
+                "cmd"
+            ]
+        },
+        {
+            "id": "reset_font_size",
+            "title": "Reset Font Size",
+            "key": "0",
+            "mods": [
+                "ctrl",
+                "cmd"
+            ]
+        },
+        {
+            "id": "show_in_tower",
+            "title": "Show in Tower",
+            "key": "g",
+            "mods": [
+                "ctrl",
+                "cmd"
+            ]
+        },
+        {
+            "id": "history_in_tower",
+            "title": "History in Tower",
+            "key": "h",
+            "mods": [
+                "ctrl",
+                "cmd"
+            ]
+        },
+        {
+            "id": "blame_in_tower",
+            "title": "Blame in Tower",
+            "key": "b",
+            "mods": [
+                "ctrl",
+                "cmd"
+            ]
+        }
+    ]
+}

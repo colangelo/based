@@ -1,0 +1,116 @@
+import AppKit
+import SwiftUI
+
+/// The app's end of the `based` command line tool: opens what it asks for (with a line), starts an update check,
+/// and reports closed tabs to a `based --wait`. Also keeps `~/.local/bin/based` pointing at this app.
+final class CLIBridge {
+    static let shared = CLIBridge()
+    private init() {}
+
+    /// Paths `--wait`s are waiting on, with their tokens: two can wait on one file.
+    private var waiting: [String: Set<String>] = [:]
+    /// This launch's key (`CLIMessage.keyURL`); without one, no request is taken.
+    private var key: Data?
+    /// The tokens of requests already taken: one seen by another process and sent again is refused.
+    private var takenTokens: Set<String> = []
+
+    func start() {
+        // Before `ready`: a CLI that waited for it reads this launch's key.
+        key = CLIMessage.makeKey()
+        let center = DistributedNotificationCenter.default()
+        center.addObserver(forName: CLIMessage.request, object: nil, queue: .main) { note in
+            let info = note.userInfo ?? [:]
+            MainActor.assumeIsolated { self.handle(info) }
+        }
+        center.postNotificationName(CLIMessage.ready, object: nil, userInfo: nil, deliverImmediately: true)
+        CLIInstaller.ensureLink()
+    }
+
+    /// When the last `based` open or update arrived: the CLI's `open -a` that follows it must not also show a window.
+    private var lastOpen = Date.distantPast
+    var isRightAfterOpen: Bool { Date().timeIntervalSince(lastOpen) < 2 }
+
+    private func handle(_ info: [AnyHashable: Any]) {
+        guard let token = info["token"] as? String, let command = info["command"] as? String, let key,
+              let signature = info["signature"] as? String,
+              signature == CLIMessage.signature(ofRequest: info, key: key),
+              takenTokens.insert(token).inserted else { return }
+        DistributedNotificationCenter.default().postNotificationName(
+            CLIMessage.ack, object: nil,
+            userInfo: ["token": token, "signature": CLIMessage.signature(ofAnswer: "ack", token: token, key: key)],
+            deliverImmediately: true
+        )
+        switch command {
+        case "update":
+            if info["yes"] as? Bool == true {
+                AppUpdater.shared.installUpdateNow()
+            } else {
+                lastOpen = Date()
+                NSApp.activate()
+                AppUpdater.shared.checkForUpdates()
+            }
+        case "open":
+            let paths = info["paths"] as? [String] ?? []
+            let lines = info["lines"] as? [Int] ?? []
+            let urls = paths.map { URL(filePath: $0) }
+            if info["wait"] as? Bool == true {
+                for url in urls { waiting[CLIMessage.key(url), default: []].insert(token) }
+            }
+            for (url, line) in zip(urls, lines) where line > 0 {
+                ExternalOpener.shared.setLine(line, for: url)
+            }
+            lastOpen = Date()
+            NSApp.activate()
+            if urls.isEmpty, info["newWindow"] as? Bool == true {
+                // `based` with no arguments: a new empty window, instead of the welcome window.
+                ExternalOpener.shared.openScratchWindow()
+                return
+            }
+            if urls.isEmpty, NSApp.windows.allSatisfy({ !$0.isVisible }) {
+                ExternalOpener.shared.openWindow?(id: WindowID.welcome)
+            }
+            ExternalOpener.shared.open(urls)
+        default:
+            break
+        }
+    }
+
+    /// A tab closed (or its window): tells a `based --wait` that was waiting on it.
+    func tabClosed(_ url: URL) {
+        guard let tokens = waiting.removeValue(forKey: CLIMessage.key(url)), let key else { return }
+        let path = CLIMessage.key(url)
+        for token in tokens {
+            let signature = CLIMessage.signature(ofAnswer: "closed", token: token, path: path, key: key)
+            DistributedNotificationCenter.default().postNotificationName(
+                CLIMessage.closed, object: nil, userInfo: ["token": token, "path": path, "signature": signature],
+                deliverImmediately: true
+            )
+        }
+    }
+}
+
+/// `~/.local/bin/based` → this app's executable, which runs as the CLI under that name (see `BasedCLI`).
+/// Checked at every launch, so installs, updates and moves keep it right. Only an installed copy (in
+/// /Applications or ~/Applications) links itself, never a build or a test copy; a regular file there is left alone.
+enum CLIInstaller {
+    static func ensureLink() {
+        guard Bundle.main.bundleIdentifier == CLIMessage.bundleIdentifier,
+              let executable = Bundle.main.executableURL?.resolvingSymlinksInPath() else { return }
+        let appPath = Bundle.main.bundleURL.resolvingSymlinksInPath().path(percentEncoded: false)
+        let home = NSString(string: "~").expandingTildeInPath
+        guard appPath.hasPrefix("/Applications/") || appPath.hasPrefix(home + "/Applications/") else { return }
+
+        let manager = FileManager.default
+        let folder = URL(filePath: home).appending(path: ".local/bin", directoryHint: .isDirectory)
+        let link = folder.appending(path: "based")
+        let target = executable.path(percentEncoded: false)
+        if let current = try? manager.destinationOfSymbolicLink(atPath: link.path(percentEncoded: false)) {
+            guard current != target else { return }
+            try? manager.removeItem(at: link)
+        } else if manager.fileExists(atPath: link.path(percentEncoded: false)) {
+            return
+        }
+        try? manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? manager.createSymbolicLink(atPath: link.path(percentEncoded: false), withDestinationPath: target)
+    }
+}

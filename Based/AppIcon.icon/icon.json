@@ -1,0 +1,53 @@
+{
+  "fill": {
+    "solid": "srgb:0.96471,0.96863,0.97647,1.00000"
+  },
+  "groups": [
+    {
+      "name": "mark",
+      "layers": [
+        {
+          "name": "cursor",
+          "image-name": "cursor.png",
+          "glass": false
+        },
+        {
+          "name": "letter",
+          "image-name": "letter.png",
+          "glass": false
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    },
+    {
+      "name": "tile",
+      "layers": [
+        {
+          "name": "tile",
+          "image-name": "tile.png",
+          "glass": false
+        }
+      ],
+      "shadow": {
+        "kind": "none",
+        "opacity": 0
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}
