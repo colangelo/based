@@ -451,6 +451,10 @@ struct AppCommands: Commands {
         let git = workspace?.git
         let snapshot = git?.snapshot
         let isIdle = git?.isIdle == true
+        // Stops whatever git is doing: it has ⌘, so it works with the terminal focused too.
+        Button(git?.activity?.stopTitle ?? "Stop Operation") { git?.cancelActivity() }
+            .keybindShortcut(for: .cancelGitOperation, keybinds)
+            .disabled(git?.canCancel != true)
         Button("Commit") { git?.commit() }
             .disabled(git?.canCommit != true)
         // Opens the branch picker, which the keyboard then has: type to filter, ↑/↓ or ⌃N/⌃P, Return, Escape.
@@ -458,7 +462,12 @@ struct AppCommands: Commands {
             workspace?.showChanges()
             git?.isPickingBranch = true
         }
-        .disabled(git?.isRepository != true || git?.activity != nil)
+        .disabled(git?.isRepository != true || git?.activity != nil || git?.isConfirming == true)
+
+        if let target = git?.interruptedSwitch {
+            Button("Finish Switching to “\(target)”") { git?.finishSwitch(to: target) }
+                .disabled(!isIdle)
+        }
 
         Divider()
 

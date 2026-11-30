@@ -573,6 +573,14 @@
                 "ctrl",
                 "cmd"
             ]
+        },
+        {
+            "id": "cancel_git_operation",
+            "title": "Stop Source Control Operation",
+            "key": ".",
+            "mods": [
+                "cmd"
+            ]
         }
     ]
 }

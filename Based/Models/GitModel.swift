@@ -17,6 +17,37 @@ final class GitModel {
         case stashing
         case continuing
         case aborting
+
+        /// The Source Control menu's item for stopping it: "Stop Committing".
+        var stopTitle: String {
+            switch self {
+            case .staging: "Stop Staging"
+            case .committing: "Stop Committing"
+            case .pushing: "Stop Pushing"
+            case .fetching: "Stop Fetching"
+            case .pulling: "Stop Pulling"
+            case .switching: "Stop Switching"
+            case .discarding: "Stop Discarding"
+            case .stashing: "Stop Stashing"
+            case .continuing: "Stop Continuing"
+            case .aborting: "Stop Aborting"
+            }
+        }
+    }
+
+    /// What the panel is doing to the repository, and since when: one thing at a time.
+    struct Running {
+        let activity: Activity
+        let startedAt: Date
+        var phase: GitRunner.Phase
+        let cancellation: GitCancellation
+    }
+
+    /// What a Cancel that did not land left: the words for a sheet, and the ways out it offers (D6).
+    struct CancelReport {
+        let title: String
+        let text: String
+        let exits: [CancelExit]
     }
 
     /// An operation git refused or failed at, with what it said.
@@ -27,8 +58,9 @@ final class GitModel {
 
     /// `nil` when the project isn't in a git repository (or git isn't installed).
     private(set) var snapshot: GitStatus.Snapshot?
-    /// What the panel is doing to the repository; one thing at a time.
-    private(set) var activity: Activity?
+    /// The operation under way, if any.
+    private(set) var running: Running?
+    var activity: Activity? { running?.activity }
     /// The message for the next commit. Kept here so it's still there after the
     /// sidebar has shown something else.
     var commitMessage = ""
@@ -57,6 +89,15 @@ final class GitModel {
     /// Called after `snapshot` changes.
     @ObservationIgnored var onChange: (() -> Void)?
     @ObservationIgnored var onFailure: ((Failure) -> Void)?
+    /// Called after a Cancel that left something to say; the window shows it as a sheet.
+    @ObservationIgnored var onCancelled: ((CancelReport) -> Void)?
+    /// Said under the branch for a few seconds after a Cancel that changed nothing.
+    private(set) var caption: String?
+    @ObservationIgnored private var captionTask: Task<Void, Never>?
+    /// The branch a switch that was stopped partway was going to, while HEAD is unchanged and the folder still has
+    /// changes: Finish Switching offers `git switch --merge` for it (D7).
+    private(set) var interruptedSwitch: String?
+    @ObservationIgnored private var interruptedHead: String?
 
     @ObservationIgnored private let rootURL: URL
     @ObservationIgnored private var hasReportedUntrusted = false
@@ -111,24 +152,23 @@ final class GitModel {
         // git doesn't go on pushing or fetching for a window that's gone. Only
         // that: a commit waiting on its hook, a stash or a rebase step was asked
         // for and is left to finish, not cut off halfway.
-        if canCancel { cancellation?.cancel() }
+        if activity == .pushing || activity == .pulling || activity == .fetching { cancelActivity() }
         quietFetchCancellation?.cancel()
     }
 
-    /// For the operation under way, and for the periodic fetch.
-    @ObservationIgnored private var cancellation: GitCancellation?
+    /// For the periodic fetch.
     @ObservationIgnored private var quietFetchCancellation: GitCancellation?
+    @ObservationIgnored private var quietFetchTask: Task<Void, Never>?
 
-    /// Whether what git is doing can be called off: talking to a remote, which
-    /// can take long or never end on a connection that has died.
-    var canCancel: Bool {
-        activity == .pushing || activity == .pulling || activity == .fetching
-    }
+    /// Whether what git is doing can be called off: any operation, once. A hook may wait for a prompt, and a
+    /// connection that has died never answers.
+    var canCancel: Bool { running.map { $0.phase != .stopping } ?? false }
 
-    /// Stops the push, pull or fetch under way. Nothing is said of its failing.
+    /// Stops the operation under way: git and everything it started. What it left is then said (D6).
     func cancelActivity() {
-        guard canCancel else { return }
-        cancellation?.cancel()
+        guard let running, running.phase != .stopping else { return }
+        self.running?.phase = .stopping
+        running.cancellation.cancel()
     }
 
     @ObservationIgnored private var fetchTask: Task<Void, Never>?
@@ -147,7 +187,7 @@ final class GitModel {
         let remote = branch.upstream == nil ? branch.remote : nil
         let cancellation = GitCancellation()
         quietFetchCancellation = cancellation
-        Task { [weak self] in
+        quietFetchTask = Task { [weak self] in
             // Given up on after a minute: Fetch, Pull and Push wait for this.
             _ = await Task.detached(priority: .utility) {
                 GitCancellation.$current.withValue(cancellation) {
@@ -165,7 +205,7 @@ final class GitModel {
     private nonisolated static let quietFetchTimeout: TimeInterval = 60
 
     /// Nothing the panel asked git for is still running.
-    var isIdle: Bool { activity == nil }
+    var isIdle: Bool { running == nil }
 
     /// Says that what was just asked for can't start yet.
     func reportBusy() {
@@ -221,9 +261,63 @@ final class GitModel {
     private func apply(_ snapshot: GitStatus.Snapshot?) -> Bool {
         guard snapshot != self.snapshot else { return false }
         self.snapshot = snapshot
+        if interruptedSwitch != nil {
+            let hasChanges = !(snapshot?.staged.isEmpty ?? true) || !(snapshot?.unstaged.isEmpty ?? true)
+            if snapshot?.branch.head != interruptedHead || !hasChanges { interruptedSwitch = nil }
+        }
         reloadHistoryIfNeeded()
         onChange?()
         return true
+    }
+
+    // MARK: After a Cancel
+
+    /// Says what a Cancel left (D6): a caption when nothing changed, otherwise a sheet with the ways out.
+    private func report(_ state: LeftState, lockLeft: Bool, after operation: GitOperation, head: String?) {
+        if case .switchPartway(let target, _) = state {
+            interruptedSwitch = target
+            interruptedHead = head
+        }
+        let report = state.report
+        guard report != nil || lockLeft else {
+            caption = LeftState.stoppedCaption
+            captionTask?.cancel()
+            captionTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(4))
+                guard !Task.isCancelled else { return }
+                self?.caption = nil
+            }
+            return
+        }
+        var exits = report?.exits ?? []
+        // The pop that was stopped names the stash by its message; the one to drop is the one that pop applied.
+        if case .popStash(let stash) = operation { exits = exits.map { $0 == .dropStash(stash.commit.subject) ? .dropStash(stash.commit.hash) : $0 } }
+        var text = report?.text ?? ""
+        if lockLeft { text += (text.isEmpty ? "" : " ") + LeftState.lockWords }
+        onCancelled?(CancelReport(title: report?.title ?? "Stopped.", text: text, exits: exits))
+    }
+
+    /// A way out the sheet offered: an ordinary operation of its own, with its own Cancel.
+    func perform(exit: CancelExit) {
+        switch exit {
+        case .unstageAll: unstage(snapshot?.staged ?? [])
+        case .undoMergeChanges(let tree):
+            perform(.undoMergeChanges(expecting: tree), as: .aborting, failure: "Couldn’t undo the merge’s changes.")
+        case .finishSwitch(let target): finishSwitch(to: target)
+        case .pull: pull()
+        case .fetch: fetch()
+        case .dropStash(let hash):
+            if let stash = snapshot?.stashes.first(where: { $0.commit.hash == hash }) { workspaceDrop?(stash) }
+        case .banner: break
+        }
+    }
+
+    /// Asks the window to confirm dropping a stash, as its own Drop does.
+    @ObservationIgnored var workspaceDrop: ((GitStash) -> Void)?
+
+    /// Finishes a switch that was stopped partway, with `git switch --merge`.
+    func finishSwitch(to target: String) {
+        perform(.finishSwitch(target), as: .switching, failure: "Couldn’t finish switching to “\(target)”.")
     }
 
     // MARK: History
@@ -416,37 +510,63 @@ final class GitModel {
         }
     }
 
-    /// Whether the last commit is already on the branch's upstream: changing it
-    /// then leaves a branch that can't be pushed without forcing.
-    var lastCommitIsPushed: Bool {
-        snapshot?.branch.upstream != nil && lastCommits.first?.isUnpushed == false
+    /// One question at a time: the pushed-commit check and its sheet (D12), and the leaving-commits one (D1).
+    @ObservationIgnored private let confirmGate = GitConfirmGate()
+    /// A check or its sheet is open: Switch Branch… waits.
+    private(set) var isConfirming = false
+
+    func beginConfirm() -> Bool {
+        guard confirmGate.begin() else { return false }
+        isConfirming = true
+        return true
+    }
+
+    func endConfirm() {
+        confirmGate.end()
+        isConfirming = false
+    }
+
+    /// Whether `commit` is on a remote, read from the remote-tracking refs now.
+    func pushedCheck(of commit: CommitID) async -> PushedCheck {
+        let root = rootURL
+        let upstream = snapshot?.branch.upstream
+        return await Task.detached(priority: .userInitiated) {
+            GitRunner.pushedCheck(of: commit, upstream: upstream, in: root)
+        }.value
+    }
+
+    /// The commit the panel shows as the last one is the one HEAD is at: the history is read after HEAD moves, so
+    /// for a moment after a commit made in a terminal it is not (D11). Undo and Amend act on that commit only.
+    private var showsHead: Bool {
+        guard let head = snapshot?.branch.head else { return false }
+        return lastCommits.first?.hash == head
     }
 
     var canAmend: Bool {
-        guard let snapshot, activity == nil, snapshot.pending == nil, !lastCommits.isEmpty else { return false }
+        guard let snapshot, activity == nil, snapshot.pending == nil, showsHead else { return false }
         return !snapshot.staged.isEmpty || !commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Adds what is staged to the last commit, and gives it the message in the
     /// field if there is one.
     func amend() {
-        guard startable(canAmend) else { return }
+        guard startable(canAmend), let shown = lastCommits.first.flatMap({ CommitID($0.hash) }) else { return }
         let message = commitMessage.trimmingCharacters(in: .whitespacesAndNewlines)
-        perform(.amend(message: message.isEmpty ? nil : message), as: .committing, failure: "Couldn’t amend the commit.") { [weak self] in
+        perform(.amend(message: message.isEmpty ? nil : message, expecting: shown), as: .committing, failure: "Couldn’t amend the commit.") { [weak self] in
             if self?.commitMessage.trimmingCharacters(in: .whitespacesAndNewlines) == message { self?.commitMessage = "" }
         }
     }
 
     /// The first commit of a repository has nothing before it to go back to.
     var canUndoCommit: Bool {
-        activity == nil && snapshot?.pending == nil && lastCommits.count >= 2
+        activity == nil && snapshot?.pending == nil && lastCommits.count >= 2 && showsHead
     }
 
     /// Takes the last commit back: its changes are staged again, and its message
     /// is in the field unless another has been begun.
     func undoLastCommit() {
-        guard startable(canUndoCommit), let commit = lastCommits.first else { return }
-        perform(.undoLastCommit, as: .committing, failure: "Couldn’t undo the commit.") { [weak self] in
+        guard startable(canUndoCommit), let commit = lastCommits.first, let shown = CommitID(commit.hash) else { return }
+        perform(.undoLastCommit(expecting: shown), as: .committing, failure: "Couldn’t undo the commit.") { [weak self] in
             guard let self, self.commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             self.commitMessage = commit.body.isEmpty ? commit.subject : commit.subject + "\n\n" + commit.body
         }
@@ -454,7 +574,7 @@ final class GitModel {
 
     // MARK: Push
 
-    var canPush: Bool { activity == nil && !isFetchingQuietly && snapshot?.branch.canPush == true }
+    var canPush: Bool { activity == nil && snapshot?.branch.canPush == true }
 
     func push() {
         guard startable(canPush), let branch = snapshot?.branch, let name = branch.name else { return }
@@ -468,7 +588,7 @@ final class GitModel {
 
     // MARK: Fetch and pull
 
-    var canFetch: Bool { activity == nil && !isFetchingQuietly && snapshot?.branch.canFetch == true }
+    var canFetch: Bool { activity == nil && snapshot?.branch.canFetch == true }
 
     /// Asks the remote what's new, which is what tells how far behind the branch is.
     func fetch() {
@@ -476,7 +596,7 @@ final class GitModel {
         perform(.fetch(remote: branch.upstream == nil ? branch.remote : nil), as: .fetching, failure: "Couldn’t fetch.")
     }
 
-    var canPull: Bool { activity == nil && !isFetchingQuietly && snapshot?.branch.canPull == true }
+    var canPull: Bool { activity == nil && snapshot?.branch.canPull == true }
 
     func pull() {
         guard startable(canPull), let name = snapshot?.branch.name else { return }
@@ -485,16 +605,77 @@ final class GitModel {
 
     // MARK: Branches
 
+    /// What the sheet that asks before leaving commits behind shows, and what each of its buttons does (D1).
+    struct LeavingCommits {
+        let title: String
+        let text: String
+        let head: CommitID
+        /// Makes a branch at HEAD, then switches.
+        let createBranch: (String) -> Void
+        let switchAnyway: () -> Void
+        /// Cancel or Escape.
+        let dismiss: () -> Void
+    }
+
+    @ObservationIgnored var onLeavingCommits: ((LeavingCommits) -> Void)?
+
     /// Checks out a local branch. git refuses when that would overwrite
     /// uncommitted changes, and says which.
     func switchTo(_ branch: String) {
         guard branch != snapshot?.branch.name else { return }
-        perform(.switchTo(branch), as: .switching, failure: "Couldn’t switch to “\(branch)”.")
+        leaving(to: branch) { [weak self] head in
+            self?.perform(.switchTo(branch, leaving: head), as: .switching, failure: "Couldn’t switch to “\(branch)”.")
+        }
     }
 
     /// Checks out a remote's branch ("origin/topic") as a new local one that tracks it.
     func track(_ remoteBranch: String) {
-        perform(.track(remoteBranch), as: .switching, failure: "Couldn’t switch to “\(remoteBranch)”.")
+        leaving(to: remoteBranch) { [weak self] head in
+            self?.perform(.track(remoteBranch, leaving: head), as: .switching, failure: "Couldn’t switch to “\(remoteBranch)”.")
+        }
+    }
+
+    /// From a detached HEAD, asks first when the commits there are on no branch, tag or remote; fails closed. `start`
+    /// gets the HEAD the switch must still find, or nil from a branch.
+    private func leaving(to target: String, then start: @escaping (CommitID?) -> Void) {
+        guard GitRunner.needsOrphanCheck(snapshot), let head = snapshot?.branch.head.flatMap({ CommitID($0) }) else {
+            start(nil)
+            return
+        }
+        guard beginConfirm() else {
+            reportBusy()
+            return
+        }
+        let root = rootURL
+        Task { [weak self] in
+            let check = await Task.detached(priority: .userInitiated) { GitRunner.orphanCheck(of: head, in: root) }.value
+            guard let self else { return }
+            if case .count(0) = check {
+                self.endConfirm()
+                start(head)
+            } else if case .untrusted(let message) = check {
+                self.endConfirm()
+                self.onFailure?(Failure(title: "Couldn’t switch to “\(target)”.", details: message))
+            } else if let present = self.onLeavingCommits {
+                let words = GitRunner.leaveWords(check, head: head, target: target)
+                present(LeavingCommits(
+                    title: words.title, text: words.text, head: head,
+                    createBranch: { [weak self] name in
+                        self?.endConfirm()
+                        self?.perform(.branchAt(name, head), as: .switching, failure: "Couldn’t create the branch “\(name)”.") {
+                            start(head)
+                        }
+                    },
+                    switchAnyway: { [weak self] in
+                        self?.endConfirm()
+                        start(head)
+                    },
+                    dismiss: { [weak self] in self?.endConfirm() }
+                ))
+            } else {
+                self.endConfirm()
+            }
+        }
     }
 
     /// Starts a branch here and switches to it.
@@ -534,27 +715,44 @@ final class GitModel {
             if reportsFailure { reportBusy() }
             return
         }
-        self.activity = activity
         let root = rootURL
         let cancellation = GitCancellation()
-        self.cancellation = cancellation
+        running = Running(activity: activity, startedAt: Date(), phase: .running, cancellation: cancellation)
+        let shown = lastCommits.first
+        // Fetch, Pull and Push don't wait for the periodic fetch: it is stopped, the same way (D14).
+        let quiet = activity == .fetching || activity == .pulling || activity == .pushing ? quietFetchTask : nil
+        if quiet != nil { quietFetchCancellation?.cancel() }
         Task { [weak self] in
-            let (outcome, snapshot) = await Task.detached(priority: .userInitiated) {
-                let outcome = GitCancellation.$current.withValue(cancellation) { operation.run(in: root) }
-                return (outcome, GitStatus.load(root: root))
+            await quiet?.value
+            let model = self
+            let (result, snapshot) = await Task.detached(priority: .userInitiated) {
+                let result = GitRunner.run(operation, in: root, cancellation: cancellation) { phase in
+                    // Stopping is the panel's own word, set when Cancel is pressed.
+                    guard phase != .stopping else { return }
+                    Task { @MainActor in
+                        if model?.running?.phase != .stopping { model?.running?.phase = phase }
+                    }
+                }
+                return (result, GitStatus.load(root: root))
             }.value
             guard let self else { return }
-            self.cancellation = nil
             // The snapshot can come out the same after a real change: a file that
             // was partly staged still is with more of it staged. Whoever shows
             // what's in the index has to look again all the same.
             if !self.apply(snapshot) { self.onChange?() }
-            self.activity = nil
-            if outcome.succeeded {
+            self.running = nil
+            switch result {
+            case .succeeded:
                 onSuccess?()
-            } else if reportsFailure, !cancellation.isCancelled {
+            case .failed(let output):
                 // Called off, it didn't fail: there's nothing to tell.
-                self.onFailure?(Failure(title: title, details: outcome.output))
+                if reportsFailure, !cancellation.isCancelled { self.onFailure?(Failure(title: title, details: output)) }
+            case .headMoved(let expected, let found):
+                let subject = shown?.hash == expected.hash ? shown?.subject : nil
+                let words = GitRunner.headMovedWords(shown: subject, expected: expected, found: found, action: operation.headMovedAction)
+                self.onFailure?(Failure(title: words.title, details: words.text))
+            case .cancelled(let state, let lockLeft):
+                self.report(state, lockLeft: lockLeft, after: operation, head: snapshot?.branch.head)
             }
             // What a refresh already under way read may be from before this.
             self.refresh()

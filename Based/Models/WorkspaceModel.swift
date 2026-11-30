@@ -227,6 +227,9 @@ final class WorkspaceModel {
         git.onFailure = { [weak self] failure in
             self?.present(failure)
         }
+        git.onCancelled = { [weak self] report in self?.presentCancelled(report) }
+        git.onLeavingCommits = { [weak self] leaving in self?.presentLeavingCommits(leaving) }
+        git.workspaceDrop = { [weak self] stash in self?.dropStash(stash) }
         if kind == .project, restoresSession { restoreSession() }
         terminationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
@@ -649,7 +652,9 @@ final class WorkspaceModel {
 
     /// Asks before something that can't be taken back, in a sheet on the window.
     /// Return doesn't choose it; ⌘⌫ does, or a click.
-    private func confirm(_ title: String, _ text: String, button: String, then proceed: @escaping () -> Void) {
+    private func confirm(
+        _ title: String, _ text: String, button: String, then proceed: @escaping () -> Void, ended: (() -> Void)? = nil
+    ) {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = title
@@ -659,7 +664,95 @@ final class WorkspaceModel {
         action.makeDestructiveChoice()
         alert.addButton(withTitle: "Cancel")
         let respond: (NSApplication.ModalResponse) -> Void = { response in
+            ended?()
             if response == .alertFirstButtonReturn { proceed() }
+        }
+        if let window {
+            alert.beginSheetModal(for: window, completionHandler: respond)
+        } else {
+            respond(alert.runModal())
+        }
+    }
+
+    /// Before leaving a detached HEAD whose commits are on no branch: Create Branch Here… is the default (Return),
+    /// Switch Anyway is the destructive choice (⌘⌫), Escape cancels.
+    private func presentLeavingCommits(_ leaving: GitModel.LeavingCommits) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = leaving.title
+        alert.informativeText = leaving.text
+        alert.addButton(withTitle: "Create Branch Here…")
+        let anyway = alert.addButton(withTitle: "Switch Anyway")
+        anyway.hasDestructiveAction = true
+        anyway.makeDestructiveChoice()
+        alert.addButton(withTitle: "Cancel")
+        let respond: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            switch response {
+            case .alertFirstButtonReturn: self?.askBranchName(for: leaving)
+            case .alertSecondButtonReturn: leaving.switchAnyway()
+            default: leaving.dismiss()
+            }
+        }
+        if let window {
+            alert.beginSheetModal(for: window, completionHandler: respond)
+        } else {
+            respond(alert.runModal())
+        }
+    }
+
+    /// `Name a branch for 1a75756`: the field has the keyboard, Return creates and switches, Escape cancels.
+    private func askBranchName(for leaving: GitModel.LeavingCommits) {
+        let alert = NSAlert()
+        alert.messageText = "Name a branch for \(leaving.head.short)"
+        alert.informativeText = ""
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.placeholderString = "Branch name"
+        alert.accessoryView = field
+        let create = alert.addButton(withTitle: "Create and Switch")
+        create.isEnabled = false
+        alert.addButton(withTitle: "Cancel")
+        let watcher = BranchNameWatcher(button: create)
+        field.delegate = watcher
+        alert.window.initialFirstResponder = field
+        let respond: (NSApplication.ModalResponse) -> Void = { response in
+            _ = watcher
+            let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if response == .alertFirstButtonReturn, !name.isEmpty { leaving.createBranch(name) } else { leaving.dismiss() }
+        }
+        if let window {
+            alert.beginSheetModal(for: window, completionHandler: respond)
+        } else {
+            respond(alert.runModal())
+        }
+    }
+
+    /// After a Cancel that left something behind: what git left, and its own ways out. Return takes the first way
+    /// out; Escape is Leave As Is.
+    private func presentCancelled(_ report: GitModel.CancelReport) {
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = report.title
+        alert.informativeText = report.text
+        var exits: [CancelExit] = []
+        for exit in report.exits {
+            let title: String
+            switch exit {
+            case .unstageAll: title = "Unstage All Changes"
+            case .undoMergeChanges: title = "Undo the Merge’s Changes"
+            case .finishSwitch(let target): title = "Finish Switching to “\(target)”"
+            case .pull: title = "Pull"
+            case .fetch: title = "Fetch"
+            case .dropStash: title = "Drop Stash…"
+            case .banner: continue
+            }
+            alert.addButton(withTitle: title)
+            exits.append(exit)
+        }
+        let leave = alert.addButton(withTitle: "Leave As Is")
+        if !exits.isEmpty { leave.keyEquivalent = "\u{1b}" }
+        let respond: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+            if exits.indices.contains(index) { self?.git.perform(exit: exits[index]) }
         }
         if let window {
             alert.beginSheetModal(for: window, completionHandler: respond)
@@ -770,15 +863,32 @@ final class WorkspaceModel {
     }
 
     private func rewritingLastCommit(named name: String, _ proceed: @escaping () -> Void) {
-        guard git.lastCommitIsPushed else {
-            proceed()
+        guard let last = git.lastCommits.first, let shown = CommitID(last.hash) else { return }
+        guard git.beginConfirm() else {
+            git.reportBusy()
             return
         }
-        confirm(
-            "\(name) a commit that has been pushed?",
-            "The remote has this commit. After changing it here, the branch can only be pushed by forcing, which Based doesn’t do.",
-            button: "\(name) Commit", then: proceed
-        )
+        // Read when the user acts, from the remote-tracking refs: a push from a terminal counts (D12).
+        Task { [weak self] in
+            guard let self else { return }
+            let git = self.git
+            let sentence = "After changing it here, the branch can only be pushed by forcing, which Based doesn’t do."
+            switch await self.git.pushedCheck(of: shown) {
+            case .notOnRemote:
+                git.endConfirm()
+                proceed()
+            case .onRemote(let remote):
+                self.confirm(
+                    "\(name) a commit that has been pushed?", "\(remote) has this commit. \(sentence)",
+                    button: "\(name) Commit", then: proceed, ended: { git.endConfirm() }
+                )
+            case .unknown:
+                self.confirm(
+                    "\(name) the last commit?", "Based couldn’t check whether this commit is on a remote. \(sentence)",
+                    button: "\(name) Commit", then: proceed, ended: { git.endConfirm() }
+                )
+            }
+        }
     }
 
     /// From the Changes panel: asks, then calls off the merge or rebase in progress.
@@ -2211,5 +2321,16 @@ extension NSButton {
         hasDestructiveAction = true
         keyEquivalent = "\u{8}"
         keyEquivalentModifierMask = .command
+    }
+}
+
+/// Keeps the Create and Switch button off while the name field is empty.
+private final class BranchNameWatcher: NSObject, NSTextFieldDelegate {
+    let button: NSButton
+    init(button: NSButton) { self.button = button }
+
+    func controlTextDidChange(_ notification: Notification) {
+        guard let field = notification.object as? NSTextField else { return }
+        button.isEnabled = !field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }

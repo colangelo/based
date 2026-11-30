@@ -92,6 +92,8 @@ enum ConfigKeyCommand: String, KeyCommand {
     case showInTower = "show_in_tower"
     case historyInTower = "history_in_tower"
     case blameInTower = "blame_in_tower"
+    /// Stops the git operation under way (Stop Committing, Stop Pushing…); ⌘. in the presets.
+    case cancelGitOperation = "cancel_git_operation"
 
     /// Select Tab 1 to 8 and Select Last Tab, in order: the tab each goes to is its place here (9 for the last).
     static let selectTabByNumber: [ConfigKeyCommand] = [

@@ -419,8 +419,45 @@ nonisolated enum GitStatus {
     }
 }
 
-/// Lets whoever started git commands stop them: the one running is ended and
-/// none after it starts. It reaches the commands through the task they run in.
+/// A process as it was when it was recorded: its pid and the time it started. A pid alone can name another process
+/// by the time it is used; the pair cannot, so a signal goes only to the process that was recorded.
+nonisolated struct ProcessIdentity: Sendable, Hashable {
+    let pid: pid_t
+    /// Microseconds since the epoch, from the kernel's record of when the process started.
+    let startTime: UInt64
+
+    /// The process `pid` names now, or nil if there is none.
+    static func of(_ pid: pid_t) -> ProcessIdentity? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        return ProcessIdentity(pid: pid, startTime: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
+    }
+
+    /// Whether the process that was recorded is the one running under that pid.
+    func isCurrent() -> Bool { Self.of(pid) == self }
+
+    /// `pid`'s children, their children and so on, each recorded before anything is signalled.
+    static func descendants(of pid: pid_t) -> [ProcessIdentity] {
+        var found: [ProcessIdentity] = []
+        var queue = [pid]
+        while let parent = queue.popLast() {
+            var children = [pid_t](repeating: 0, count: 256)
+            // The buffer's size is in bytes; the result is the number of pids.
+            let count = proc_listchildpids(parent, &children, Int32(children.count * MemoryLayout<pid_t>.size))
+            guard count > 0 else { continue }
+            for child in children.prefix(Int(count)) where child > 0 {
+                guard let identity = of(child), !found.contains(identity) else { continue }
+                found.append(identity)
+                queue.append(child)
+            }
+        }
+        return found
+    }
+}
+
+/// Lets whoever started git commands stop them: the one running is ended with the hooks and programs it started,
+/// and none after it starts. It reaches the commands through the task they run in.
 nonisolated final class GitCancellation: @unchecked Sendable {
     @TaskLocal static var current: GitCancellation?
 
@@ -439,7 +476,24 @@ nonisolated final class GitCancellation: @unchecked Sendable {
         cancelled = true
         let running = process
         lock.unlock()
-        if let running, running.isRunning { running.terminate() }
+        if let running, running.isRunning { Self.terminateTree(of: running) }
+    }
+
+    /// How long a process gets to end on SIGTERM before it is killed.
+    nonisolated static let killDelay: TimeInterval = 5
+
+    /// Stops git and everything it started: SIGTERM to git, then to each descendant, all recorded first (git's
+    /// SIGTERM handling alone leaves a hook running, and a one-level kill misses a grandchild). Whatever is still the
+    /// same process `killDelay` seconds later gets SIGKILL. A hook that calls `setsid`, or a process orphaned before
+    /// the walk, escapes; so does a pinentry that gpg-agent started.
+    static func terminateTree(of process: Process) {
+        let pid = process.processIdentifier
+        guard let root = ProcessIdentity.of(pid) else { return }
+        let tree = [root] + ProcessIdentity.descendants(of: pid)
+        for identity in tree where identity.isCurrent() { kill(identity.pid, SIGTERM) }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + killDelay) {
+            for identity in tree where identity.isCurrent() { kill(identity.pid, SIGKILL) }
+        }
     }
 
     /// Takes note of a command that has started; ends it if this was cancelled
@@ -449,7 +503,7 @@ nonisolated final class GitCancellation: @unchecked Sendable {
         self.process = process
         let stop = cancelled
         lock.unlock()
-        if stop, process.isRunning { process.terminate() }
+        if stop, process.isRunning { Self.terminateTree(of: process) }
     }
 
     fileprivate func finished() {
@@ -753,7 +807,7 @@ nonisolated enum Git {
         // keep git, and what waits for it, going without end.
         var deadline: DispatchWorkItem?
         if let timeout {
-            let stop = DispatchWorkItem { if process.isRunning { process.terminate() } }
+            let stop = DispatchWorkItem { if process.isRunning { GitCancellation.terminateTree(of: process) } }
             DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: stop)
             deadline = stop
         }
@@ -766,189 +820,5 @@ nonisolated enum Git {
         let data = collected.value
         status?.pointee = process.terminationStatus
         return mergingErrors || success.contains(process.terminationStatus) ? data : nil
-    }
-}
-
-/// Something the Changes panel does to the repository.
-nonisolated enum GitOperation: Sendable {
-    /// Adds the files' changes, deletions included, to the index.
-    case stage([String])
-    /// Takes the files' changes out of the index, leaving the files as they are.
-    case unstage([String], hasCommits: Bool)
-    /// Commits what is staged; with `stagingAll`, everything in the project folder.
-    case commit(message: String, stagingAll: Bool)
-    /// Pushes the branch to its upstream, or with `publishing`, to a branch of
-    /// its name on that remote, which becomes its upstream.
-    case push(publishing: (remote: String, branch: String)?)
-    /// Asks the branch's remote, or `remote`, for its new commits, changing no file.
-    case fetch(remote: String?)
-    /// Fetches, then merges or rebases as the repository is set up to.
-    case pull
-    /// Checks out a local branch.
-    case switchTo(String)
-    /// Makes a local branch of a remote's ("origin/topic" gives "topic"), tracking
-    /// it, and checks that out.
-    case track(String)
-    /// Makes a branch from where HEAD is and checks it out, taking along any
-    /// uncommitted changes.
-    case create(String)
-    /// Deletes a local branch; `force` even with commits that are nowhere else.
-    case deleteBranch(String, force: Bool)
-    case renameBranch(String, to: String)
-    /// Merges a branch into the current one.
-    case merge(String)
-    /// Puts tracked files back as they are in the index: as staged, or else as
-    /// last committed. What was changed in them since is lost.
-    case discard([String])
-    /// Puts every change in the project folder aside, untracked files included,
-    /// leaving the files as last committed.
-    case stash(message: String?)
-    /// Brings a stash's changes back, keeping the stash.
-    case applyStash(hash: String)
-    /// Brings a stash's changes back and, unless that ran into a conflict,
-    /// deletes the stash.
-    case popStash(GitStash)
-    /// Deletes a stash and the changes in it.
-    case dropStash(GitStash)
-    /// Makes the index hold `content` for a file it already has, leaving the file
-    /// itself alone: how one change in a file is staged or unstaged.
-    case setIndexContent(path: String, content: Data)
-    /// Replaces the last commit with one that also has what is staged, under a
-    /// new message if one is given.
-    case amend(message: String?)
-    /// Takes the last commit back, leaving what it changed staged.
-    case undoLastCommit
-    /// Goes on with a merge or rebase whose conflicts have been settled and staged.
-    case continuePending(GitPendingOperation.Kind)
-    /// Calls a merge or rebase off, putting the files back as they were before it.
-    case abortPending(GitPendingOperation.Kind)
-
-    func run(in root: URL) -> Git.Outcome {
-        switch self {
-        case .stage(let paths):
-            return Git.perform(["add", "-A", "--"] + paths, in: root)
-        case .unstage(let paths, let hasCommits):
-            // Before the first commit there is nothing to restore the index from,
-            // so the entry is removed. Forced: git otherwise refuses a file edited
-            // since it was staged. With `--cached` the file itself is left alone.
-            return Git.perform((hasCommits ? ["restore", "--staged", "--"] : ["rm", "--cached", "-f", "-q", "--"]) + paths, in: root)
-        case .commit(let message, let stagingAll):
-            if stagingAll {
-                let staging = Git.perform(["add", "-A", "--", "."], in: root)
-                guard staging.succeeded else { return staging }
-            }
-            let committing = Git.perform(["commit", "-m", message], in: root)
-            if stagingAll, !committing.succeeded {
-                // Not left staged: the files were only added for this commit (#100).
-                // Before the first commit there is no HEAD to reset the index to.
-                let hasCommits = Git.perform(["rev-parse", "--verify", "--quiet", "HEAD"], in: root).succeeded
-                _ = Git.perform(hasCommits ? ["reset", "-q", "--", "."] : ["rm", "-r", "--cached", "-f", "-q", "--", "."], in: root)
-            }
-            return committing
-        case .push(let publishing):
-            if let publishing {
-                return Git.perform(["push", "-u", publishing.remote, publishing.branch], in: root)
-            }
-            return Git.perform(["push"], in: root)
-        case .fetch(let remote):
-            return Git.perform(["fetch"] + (remote.map { [$0] } ?? []), in: root)
-        case .pull:
-            return Git.perform(["pull"], in: root)
-        case .switchTo(let branch):
-            return Git.perform(["switch", branch], in: root)
-        case .track(let branch):
-            return Git.perform(["switch", "--track", branch], in: root)
-        case .create(let branch):
-            return Git.perform(["switch", "-c", branch], in: root)
-        case .deleteBranch(let branch, let force):
-            return Git.perform(["branch", force ? "-D" : "-d", branch], in: root)
-        case .renameBranch(let branch, let name):
-            // A renamed branch keeps its upstream, which still names the old branch
-            // on the remote: dropped, so the panel offers Publish Branch (#100).
-            let tracked = Git.perform(["rev-parse", "--abbrev-ref", "--symbolic-full-name", branch + "@{upstream}"], in: root).succeeded
-            let renaming = Git.perform(["branch", "-m", branch, name], in: root)
-            guard tracked, renaming.succeeded else { return renaming }
-            let unsetting = Git.perform(["branch", "--unset-upstream", name], in: root)
-            guard unsetting.succeeded else {
-                return Git.Outcome(succeeded: false, output: "The branch was renamed, but it still tracks the old one. \(unsetting.output)")
-            }
-            return unsetting
-        case .merge(let branch):
-            // The branch itself: a bare name finds a tag of the same name first.
-            return Git.perform(["merge", "refs/heads/" + branch], in: root)
-        case .discard(let paths):
-            return Git.perform(["restore", "--worktree", "--"] + paths, in: root)
-        case .stash(let message):
-            return Git.perform(
-                ["stash", "push", "--include-untracked"] + (message.map { ["-m", $0] } ?? []) + ["--", "."], in: root
-            )
-        case .applyStash(let hash):
-            return Git.perform(["stash", "apply", hash], in: root)
-        case .popStash(let stash):
-            let applying = Git.perform(["stash", "apply", stash.commit.hash], in: root)
-            guard applying.succeeded else { return applying }
-            let dropping = Self.drop(stash, in: root)
-            guard dropping.succeeded else {
-                // Applying again would meet its own changes: say they are in.
-                return Git.Outcome(succeeded: false, output: "The changes were applied, but the stash is still in the list. \(dropping.output)")
-            }
-            return dropping
-        case .dropStash(let stash):
-            return Self.drop(stash, in: root)
-        case .setIndexContent(let path, let content):
-            return Self.setIndexContent(of: path, to: content, in: root)
-        case .amend(let message):
-            return Git.perform(["commit", "--amend"] + (message.map { ["-m", $0] } ?? ["--no-edit"]), in: root)
-        case .undoLastCommit:
-            return Git.perform(["reset", "--soft", "HEAD~1"], in: root)
-        case .continuePending(let kind):
-            // The commit it makes takes the message git wrote: see the editor in
-            // `Git.environment`.
-            return Git.perform([kind.command, "--continue"], in: root)
-        case .abortPending(let kind):
-            return Git.perform([kind.command, "--abort"], in: root)
-        }
-    }
-
-    private static func setIndexContent(of path: String, to content: Data, in root: URL) -> Git.Outcome {
-        guard let repository = GitRepository.locate(containing: root) else {
-            return Git.Outcome(succeeded: false, output: "This folder isn’t in a git repository.")
-        }
-        // "100644 <hash> 0<tab><path>": the entry keeps its mode.
-        let entry = Git.perform(["ls-files", "--stage", "--", path], in: root)
-        guard entry.succeeded, let mode = entry.output.split(separator: " ").first, mode.count == 6, mode.allSatisfy(\.isNumber) else {
-            return Git.Outcome(succeeded: false, output: "The file isn’t in the index.")
-        }
-        let files = FileManager.default
-        let folder = files.temporaryDirectory.appending(path: "silica-index-" + UUID().uuidString)
-        defer { try? files.removeItem(at: folder) }
-        let file = folder.appending(path: "content")
-        do {
-            try files.createDirectory(at: folder, withIntermediateDirectories: true)
-            try content.write(to: file)
-        } catch {
-            return Git.Outcome(succeeded: false, output: error.localizedDescription)
-        }
-        // As `git add` would store the file at that path: line endings converted,
-        // filters applied.
-        let stored = Git.perform(["hash-object", "-w", "--path", path, file.path(percentEncoded: false)], in: root)
-        // The hash is the last line; a warning about line endings may come before it.
-        guard stored.succeeded, let hash = stored.output.split(whereSeparator: \.isNewline).last,
-              hash.count >= 40, hash.allSatisfy(\.isHexDigit) else {
-            return Git.Outcome(succeeded: false, output: stored.output)
-        }
-        return Git.perform(["update-index", "--cacheinfo", "\(mode),\(hash),\(repository.prefix)\(path)"], in: root)
-    }
-
-    /// A stash can only be dropped by its place in the list, which a stash made or
-    /// dropped in a terminal meanwhile would have moved: checked first, so it's
-    /// never another stash that goes.
-    private static func drop(_ stash: GitStash, in root: URL) -> Git.Outcome {
-        let name = "stash@{\(stash.index)}"
-        let found = Git.perform(["rev-parse", "--verify", "--quiet", name], in: root)
-        guard found.succeeded, found.output == stash.commit.hash else {
-            return Git.Outcome(succeeded: false, output: "The list of stashes has changed. Try again.")
-        }
-        return Git.perform(["stash", "drop", "--quiet", name], in: root)
     }
 }

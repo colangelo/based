@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/wordmark-dark.svg">
+  <img alt="Based" src="assets/wordmark-light.svg" height="72">
+</picture>
+
 # Based
 
 Based (Basic Editor) is a lightweight macOS code editor and document viewer, and the

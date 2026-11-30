@@ -157,6 +157,14 @@ struct GitChangesView: View {
                 .padding(.vertical, 6)
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.primary.opacity(0.07)))
                 .accessibilityLabel("Commit message")
+            // A commit made here would be on no branch: say so, ask nothing (D2). Not in a paused rebase, where
+            // HEAD is detached on purpose.
+            if snapshot.branch.name == nil, snapshot.pending == nil {
+                Text("Detached HEAD: this commit won’t be on a branch. New Branch… in the branch picker (⌘↩) puts it on one.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack(spacing: 6) {
                 Button {
                     git.commit()
@@ -248,6 +256,25 @@ struct GitChangesView: View {
     private func branchBox(_ snapshot: GitStatus.Snapshot) -> some View {
         let branch = snapshot.branch
         return VStack(alignment: .leading, spacing: 6) {
+            // After ten seconds: what git may be waiting on, with the time it has run (D9).
+            if let started = git.running?.startedAt {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let seconds = Int(context.date.timeIntervalSince(started))
+                    if seconds >= 10 {
+                        let text = "Still running (\(seconds / 60):\(String(format: "%02d", seconds % 60))). git may be waiting for a hook or a signing prompt."
+                        Text(text)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .accessibilityValue(text)
+                    }
+                }
+            }
+            if let caption = git.caption {
+                Text(caption)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityValue(caption)
+            }
             HStack(spacing: 6) {
                 branchMenu(snapshot)
                 if git.activity == .switching {
@@ -256,12 +283,13 @@ struct GitChangesView: View {
                 Spacer(minLength: 0)
                 // A connection that has died would otherwise keep the panel
                 // busy until Based quits.
-                if git.canCancel {
-                    Button("Cancel") { git.cancelActivity() }
+                if git.running != nil {
+                    Button(git.canCancel ? "Cancel" : "Stopping…") { git.cancelActivity() }
                         .buttonStyle(.plain)
                         .font(.caption)
                         .foregroundStyle(.tint)
-                        .help("Stop the push, pull or fetch that’s under way")
+                        .disabled(!git.canCancel)
+                        .help(KeybindSettings.shared.help("Stop what git is doing", for: .cancelGitOperation))
                 }
                 // Why Fetch, Pull and Push are waiting, when nobody pressed anything.
                 if git.isFetchingQuietly {
@@ -271,7 +299,7 @@ struct GitChangesView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    .help("Checking the remote for new commits, as Based does every few minutes. Fetch, Pull and Push are available again when it’s done.")
+                    .help("Checking the remote for new commits, as Based does every few minutes. Fetch, Pull and Push stop it and go on.")
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel("Fetching in the background")
                 }
@@ -325,7 +353,7 @@ struct GitChangesView: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .disabled(git.activity != nil)
+        .disabled(git.activity != nil || git.isConfirming)
         .help((branch.upstream.map { "Tracks \($0). " } ?? "") + "Click to switch branches.")
         .accessibilityLabel("Branch: \(branch.name ?? "Detached HEAD")")
         .popover(isPresented: $git.isPickingBranch, arrowEdge: .bottom) {
