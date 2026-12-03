@@ -36,8 +36,9 @@ final class FindModel {
     /// Where a new search starts looking: the selection when the widget opened, so typing finds the next match
     /// after the cursor, as in VS Code.
     @ObservationIgnored private var searchOrigin = 0
-    /// From the first to the last match that has a fill, to redraw when the fills change.
-    @ObservationIgnored private var paintedSpan: NSRange?
+    /// The matches that have a fill now, and the text length they were found in.
+    @ObservationIgnored private var paintedFills: Set<NSRange> = []
+    @ObservationIgnored private var paintedLength = 0
 
     static let maxMatches = 20_000
 
@@ -221,7 +222,7 @@ final class FindModel {
         } else {
             current = found.firstIndex { NSIntersectionRange($0, textView.selectedRange()).length > 0 }
         }
-        if moving, current != nil { revealCurrent() } else { paint() }
+        if moving, current != nil { revealCurrent() } else { paint(reset: !moving) }
     }
 
     private func revealCurrent() {
@@ -235,30 +236,40 @@ final class FindModel {
     // MARK: Drawing
 
     /// The other matches as a fill (TextKit rendering attributes); the current one is outlined by the text view.
-    private func paint(clear: Bool = false) {
+    ///
+    /// Only the fills that changed are touched, and they are redrawn with `invalidateRenderingAttributes`, which
+    /// leaves the layout alone. Invalidating layout over the matches put every paragraph from the first to the
+    /// last back to estimated heights (see `SyntaxColoring`), so a scrolled view jumped, at a cost in step with
+    /// the file. `reset` (the text changed, so the old ranges no longer say where the fills are) clears the
+    /// whole document first.
+    private func paint(clear: Bool = false, reset: Bool = false) {
         guard let textView, let layoutManager = textView.textLayoutManager,
               let content = layoutManager.textContentManager else { return }
-        layoutManager.removeRenderingAttribute(.backgroundColor, for: layoutManager.documentRange)
-        let shown = clear ? [] : matches
-        let fill = FindModel.matchFill
-        for (index, range) in shown.enumerated() where index != current {
-            if let textRange = content.textRange(for: range) {
-                layoutManager.addRenderingAttribute(.backgroundColor, value: fill, for: textRange)
-            }
-        }
-        // Changing rendering attributes doesn't redraw the lines already laid out: the fills
-        // showed only once the view scrolled, and stayed after the widget closed. Laying out
-        // again the lines that had fills or get them now redraws them.
         let length = (textView.string as NSString).length
-        var span = shown.isEmpty ? nil : NSUnionRange(shown[0], shown[shown.count - 1])
-        if let painted = paintedSpan { span = span.map { NSUnionRange($0, painted) } ?? painted }
-        paintedSpan = shown.isEmpty ? nil : NSUnionRange(shown[0], shown[shown.count - 1])
-        // The text may have got shorter since the last fills.
-        if let found = span, found.location < length,
-           let textRange = content.textRange(for: NSRange(location: found.location, length: min(NSMaxRange(found), length) - found.location)) {
-            layoutManager.invalidateLayout(for: textRange)
-            layoutManager.textViewportLayoutController.layoutViewport()
+        let stale = reset || length != paintedLength
+        var old = paintedFills
+        if stale {
+            layoutManager.removeRenderingAttribute(.backgroundColor, for: layoutManager.documentRange)
+            layoutManager.invalidateRenderingAttributes(for: layoutManager.documentRange)
+            old = []
         }
+        var wanted: Set<NSRange> = []
+        if !clear {
+            for (index, range) in matches.enumerated() where index != current { wanted.insert(range) }
+        }
+        let fill = FindModel.matchFill
+        for range in old.subtracting(wanted) {
+            guard let textRange = content.textRange(for: range) else { continue }
+            layoutManager.removeRenderingAttribute(.backgroundColor, for: textRange)
+            layoutManager.invalidateRenderingAttributes(for: textRange)
+        }
+        for range in wanted.subtracting(old) {
+            guard let textRange = content.textRange(for: range) else { continue }
+            layoutManager.addRenderingAttribute(.backgroundColor, value: fill, for: textRange)
+            layoutManager.invalidateRenderingAttributes(for: textRange)
+        }
+        paintedFills = wanted
+        paintedLength = length
         textView.findCurrentRange = clear ? nil : current.flatMap { matches.indices.contains($0) ? matches[$0] : nil }
         textView.needsDisplay = true
     }
