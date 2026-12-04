@@ -129,10 +129,13 @@ final class LineNumberRulerView: NSRulerView {
                 lastDrawn = index
 
                 let baseline = origin.y + frame.minY + line.typographicBounds.minY + line.glyphOrigin.y
-                let y = convert(NSPoint(x: 0, y: baseline), from: textView).y - font.ascender
+                let y = convert(NSPoint(x: 0, y: baseline), from: textView).y
                 let label = NSAttributedString(string: "\(index + 1)", attributes: index == currentLine ? current : normal)
                 let x = bounds.width - trailingPadding - label.size().width
-                label.draw(at: NSPoint(x: x, y: y))
+                // Without .usesLineFragmentOrigin the origin is the baseline itself. draw(at:) places the line's top
+                // there instead, and a font whose line height exceeds ascender + descender (Iosevka: 3 pt at 20 pt)
+                // sat that much below the text.
+                label.draw(with: NSRect(x: x, y: y, width: label.size().width, height: 0), options: [], context: nil)
             }
             return true
         }
