@@ -598,3 +598,23 @@ struct WindowColorCommands: Commands {
         }
     }
 }
+
+// MARK: - Sidebar divider
+
+/// With the Ring style, the ring's line also runs down the sidebar's trailing edge, at the ring's width, so the
+/// sidebar and the editor each sit inside a frame of the window's color.
+struct WindowColorSidebarDivider: View {
+    let workspace: WorkspaceModel
+
+    var body: some View {
+        let colors = WindowColors.shared
+        if colors.style == .ring, let color = colors.color(for: WindowColors.key(for: workspace)) {
+            Rectangle()
+                .fill(Color(nsColor: color))
+                .frame(width: CGFloat(colors.width))
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}

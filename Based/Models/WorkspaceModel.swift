@@ -58,6 +58,11 @@ final class WorkspaceModel {
     private(set) var revealedURL: URL?
     private(set) var revealCount = 0
     var isSidebarVisible = true
+    /// This window's sidebar width, saved with the project's session. A new window starts at the width last set in
+    /// any window (`WorkspaceLayout.lastSidebarWidthKey`).
+    var sidebarWidth = UserDefaults.standard.object(forKey: WorkspaceLayout.lastSidebarWidthKey) as? Double ?? 260 {
+        didSet { if sidebarWidth != oldValue { scheduleSessionSave() } }
+    }
     /// What the sidebar shows: the file tree, Find in Project or the changed files.
     var sidebarMode: SidebarMode = .explorer
     let search: ProjectSearchModel
@@ -2064,6 +2069,7 @@ final class WorkspaceModel {
         defer { isRestoringSession = false }
 
         isSidebarVisible = session.isSidebarVisible
+        if let width = session.sidebarWidth { sidebarWidth = width }
         // The files that are still there, by the path they were saved under.
         var reopened: [String: URL] = [:]
         var order: [URL] = []
@@ -2145,6 +2151,7 @@ final class WorkspaceModel {
             tabs: tabs,
             activeTab: path(activeTab),
             isSidebarVisible: isSidebarVisible,
+            sidebarWidth: sidebarWidth,
             split: split,
             savedAt: .now
         )

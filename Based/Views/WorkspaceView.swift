@@ -155,6 +155,8 @@ enum WorkspaceLayout {
     /// How much of the sidebar list's built-in top inset to hide.
     static let sidebarListTopTrim: CGFloat = 8
     static let sidebarWidthRange: ClosedRange<Double> = 220...480
+    /// The width last set in any window, where a new window's sidebar starts.
+    static let lastSidebarWidthKey = "sidebarWidth"
     static let editorMinWidth: CGFloat = 420
     /// Fits the narrowest sidebar beside the narrowest editor.
     static let windowMinWidth: CGFloat = sidebarWidthRange.lowerBound + editorMinWidth
@@ -173,7 +175,6 @@ enum WorkspaceLayout {
 
 struct WorkspaceView: View {
     @Bindable var workspace: WorkspaceModel
-    @AppStorage("sidebarWidth") private var sidebarWidth: Double = 260
     @State private var dragStartWidth: Double?
     @State private var windowWidth: CGFloat = 0
 
@@ -188,6 +189,7 @@ struct WorkspaceView: View {
                     }
                 }
                     .frame(width: shownSidebarWidth)
+                    .overlay(alignment: .trailing) { WindowColorSidebarDivider(workspace: workspace) }
                     .overlay(alignment: .trailing) { resizeHandle }
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
@@ -229,7 +231,7 @@ struct WorkspaceView: View {
     /// The stored width, narrowed while the window is too small for it. The stored
     /// width is kept, so the sidebar grows back when the window does.
     private var shownSidebarWidth: Double {
-        min(max(sidebarWidth, WorkspaceLayout.sidebarWidthRange.lowerBound), widestSidebar)
+        min(max(workspace.sidebarWidth, WorkspaceLayout.sidebarWidthRange.lowerBound), widestSidebar)
     }
 
     /// Invisible strip on the sidebar's trailing edge that resizes it.
@@ -245,9 +247,12 @@ struct WorkspaceView: View {
                         let start = dragStartWidth ?? shownSidebarWidth
                         dragStartWidth = start
                         let proposed = start + value.translation.width
-                        sidebarWidth = min(max(proposed, WorkspaceLayout.sidebarWidthRange.lowerBound), widestSidebar)
+                        workspace.sidebarWidth = min(max(proposed, WorkspaceLayout.sidebarWidthRange.lowerBound), widestSidebar)
                     }
-                    .onEnded { _ in dragStartWidth = nil }
+                    .onEnded { _ in
+                        dragStartWidth = nil
+                        UserDefaults.standard.set(workspace.sidebarWidth, forKey: WorkspaceLayout.lastSidebarWidthKey)
+                    }
             )
     }
 }

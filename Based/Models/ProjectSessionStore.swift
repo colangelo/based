@@ -30,6 +30,8 @@ struct ProjectSession: Codable {
     /// The tab the focused pane showed.
     var activeTab: String?
     var isSidebarVisible: Bool
+    /// `nil` in sessions saved before each window kept its own width.
+    var sidebarWidth: Double?
     /// `nil` with a single pane, and in sessions saved before there were panes.
     var split: Split?
     var savedAt: Date
