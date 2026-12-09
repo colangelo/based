@@ -469,6 +469,10 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
         th, td { border: 1px solid rgba(128, 128, 128, 0.3); padding: 6px 12px; }
         th { font-weight: 600; background: rgba(128, 128, 128, 0.08); }
         img { max-width: 100%; }
+        /* Front matter: a table of its keys at the top, as GitHub shows it. */
+        table.frontmatter { display: table; width: 100%; font-size: 0.88em; line-height: 1.45; margin-bottom: 1.6em; }
+        table.frontmatter th { width: 1%; white-space: nowrap; text-align: left; vertical-align: top; font-weight: 500; opacity: 0.75; }
+        table.frontmatter td { white-space: pre-wrap; overflow-wrap: anywhere; }
         /* CSV: a table as wide as its columns. The page scrolls both ways, under a
            header row that stays at the top. Borders are drawn per cell, as collapsed
            ones don't move with a sticky row. */

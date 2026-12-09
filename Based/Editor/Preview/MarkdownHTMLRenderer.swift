@@ -18,8 +18,27 @@ nonisolated struct MarkdownHTMLRenderer: MarkupWalker {
 
     static func render(_ markdown: String) -> String {
         var renderer = MarkdownHTMLRenderer()
-        renderer.visit(Document(parsing: markdown))
+        if let (frontmatter, body) = MarkdownFrontmatter.split(markdown) {
+            renderer.result = html(for: frontmatter)
+            renderer.visit(Document(parsing: body))
+        } else {
+            renderer.visit(Document(parsing: markdown))
+        }
         return renderer.result
+    }
+
+    /// A table of the front matter's keys, or the block as written when it is more than a list of keys.
+    private static func html(for frontmatter: MarkdownFrontmatter) -> String {
+        guard let fields = frontmatter.fields else {
+            let language: SyntaxLanguage = frontmatter.format == .yaml ? .yaml : .toml
+            return "<pre class=\"frontmatter\" data-line=\"1\"><code>\(highlight(frontmatter.raw, language: language))</code></pre>\n"
+        }
+        guard !fields.isEmpty else { return "" }
+        var html = "<table class=\"frontmatter\" data-line=\"1\"><tbody>\n"
+        for field in fields {
+            html += "<tr><th>\(escape(field.key))</th><td>\(escape(field.value))</td></tr>\n"
+        }
+        return html + "</tbody></table>\n"
     }
 
     // MARK: Blocks
