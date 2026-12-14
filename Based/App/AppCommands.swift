@@ -132,6 +132,10 @@ struct AppCommands: Commands {
             Button("Keep My Edits Over Disk") { workspace?.activeBuffer?.keepEditsOverDisk() }
                 .disabled(workspace?.activeBuffer?.isChangedOnDisk != true)
 
+            // The tree's selected item when the tree has the keyboard, else the active tab's file (#118).
+            Button("Move…") { workspace?.showMovePicker() }
+                .disabled(workspace == nil || workspace?.isScratch == true)
+
             Divider()
 
             // As in VS Code: ⌘W closes the tab, a pane that has none left, and the window once the last

@@ -98,6 +98,17 @@ final class WorkspaceModel {
     /// What had the keyboard before the palette opened, to give it back and run the command there.
     @ObservationIgnored private weak var responderBeforePalette: NSResponder?
     let quickOpen: QuickOpenModel
+    private(set) var isMovePickerVisible = false
+    let movePicker: MovePickerModel
+    @ObservationIgnored private weak var responderBeforeMovePicker: NSResponder?
+    /// The item the Move… command acts on, fixed when the palette opens: the palette takes the keyboard from
+    /// the tree, so asking later would not know which of the tree or the tab it came from.
+    @ObservationIgnored private var paletteMoveCandidate: URL?
+    @ObservationIgnored private var isRunningFromPalette = false
+    /// The file or folder dragged from this tree while the drag lasts, and the folder it is over (for the
+    /// highlight). Only a drag that started here is accepted as a move.
+    @ObservationIgnored var treeDragURL: URL?
+    var dropTargetFolder: URL?
     /// How the editor area is divided into panes. Each pane has its own tabs, and
     /// a text file can have a tab in several of them.
     private(set) var layout = PaneLayout() {
@@ -203,6 +214,7 @@ final class WorkspaceModel {
         self.isAccessingScope = kind == .scratch ? false : rootURL.startAccessingSecurityScopedResource()
         self.root = FileNode(root: rootURL)
         self.quickOpen = QuickOpenModel(rootURL: rootURL)
+        self.movePicker = MovePickerModel(rootURL: rootURL)
         self.search = ProjectSearchModel(rootURL: rootURL)
         self.git = GitModel(rootURL: rootURL, isActive: kind != .scratch, fetchesQuietly: kind == .project)
         root.isExpanded = true
@@ -1104,6 +1116,45 @@ final class WorkspaceModel {
         DispatchQueue.main.async { controller.goToLine(line) }
     }
 
+    // MARK: Move…
+
+    /// What Move… acts on: the tree's selected item when the tree has the keyboard, else the active tab's
+    /// file; nil when it is not inside the project.
+    var moveCandidate: URL? {
+        let url = isCommandPaletteVisible || isRunningFromPalette ? paletteMoveCandidate : (isTreeFocused ? selection : activeTab)
+        guard !isScratch, let url, contains(url) else { return nil }
+        return url
+    }
+
+    /// Move… (File menu, palette, the tree's menu): opens the folder picker for `url`, by default `moveCandidate`.
+    func showMovePicker(for url: URL? = nil) {
+        guard let url = url ?? moveCandidate, contains(url) else { return }
+        hideQuickOpen()
+        hideCommandPalette()
+        treeEdit = nil
+        responderBeforeMovePicker = window?.firstResponder
+        movePicker.prepare(item: url)
+        withAnimation(.snappy(duration: 0.18)) { isMovePickerVisible = true }
+    }
+
+    func hideMovePicker() {
+        guard isMovePickerVisible else { return }
+        withAnimation(.snappy(duration: 0.18)) { isMovePickerVisible = false }
+        if let responder = responderBeforeMovePicker, responder !== window {
+            window?.makeFirstResponder(responder)
+        } else {
+            focusEditor()
+        }
+        responderBeforeMovePicker = nil
+    }
+
+    /// Return in the picker: moves the item into the chosen folder.
+    func moveFromPicker(into folder: URL) {
+        guard let item = movePicker.item else { return }
+        hideMovePicker()
+        move(item, into: folder)
+    }
+
     /// Command Palette (⇧⌘P): every menu command, searchable, with its shortcut.
     func toggleCommandPalette() {
         if isCommandPaletteVisible {
@@ -1111,6 +1162,8 @@ final class WorkspaceModel {
             return
         }
         hideQuickOpen()
+        hideMovePicker()
+        paletteMoveCandidate = moveCandidate
         responderBeforePalette = window?.firstResponder
         commandPalette.prepare()
         withAnimation(.snappy(duration: 0.18)) { isCommandPaletteVisible = true }
@@ -1130,7 +1183,9 @@ final class WorkspaceModel {
     /// Runs a command once the keyboard is back where it was, so an editor command acts on the editor.
     func runFromCommandPalette(_ command: PaletteCommand) {
         hideCommandPalette()
-        DispatchQueue.main.async {
+        isRunningFromPalette = true
+        DispatchQueue.main.async { [weak self] in
+            defer { self?.isRunningFromPalette = false }
             guard let menu = command.item.menu else { return }
             let index = menu.index(of: command.item)
             guard index >= 0 else { return }
@@ -1852,6 +1907,52 @@ final class WorkspaceModel {
         let isCaseChange = name.lowercased() == url.lastPathComponent.lowercased()
         guard isCaseChange || !FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) else {
             showAlert("“\(name)” already exists.", info: "Choose a different name.")
+            return
+        }
+        do {
+            try FileManager.default.moveItem(at: url, to: destination)
+        } catch {
+            NSAlert(error: error).runModal()
+            return
+        }
+        retargetBuffers(from: url, to: destination)
+        refresh()
+        reveal(destination)
+    }
+
+    enum MoveVerdict { case allowed, outsideProject, alreadyThere, intoItself }
+
+    func moveVerdict(_ url: URL, into folder: URL) -> MoveVerdict {
+        let path = url.path(percentEncoded: false).trimmingTrailingSlash
+        let folderPath = folder.path(percentEncoded: false).trimmingTrailingSlash
+        let rootPath = rootURL.path(percentEncoded: false).trimmingTrailingSlash
+        // Both ends stay in the project, and a move into the folder the item is in does nothing.
+        guard path.hasPrefix(rootPath + "/"), Self.url(folder, isInside: rootURL) else { return .outsideProject }
+        guard (path as NSString).deletingLastPathComponent != folderPath else { return .alreadyThere }
+        if url.hasDirectoryPath, folderPath == path || folderPath.hasPrefix(path + "/") { return .intoItself }
+        return .allowed
+    }
+
+    /// Moves a file or folder of the project into another folder of it, from a drag in the tree,
+    /// the Move… picker or the palette. Open tabs for it follow, keeping their edits. Moving a
+    /// folder into itself or below itself is refused, a move into its own folder does nothing, and
+    /// a name already taken in the target is an alert: nothing is ever overwritten.
+    func move(_ url: URL, into folder: URL) {
+        treeEdit = nil
+        switch moveVerdict(url, into: folder) {
+        case .outsideProject, .alreadyThere:
+            return
+        case .intoItself:
+            showAlert("“\(url.lastPathComponent)” can’t be moved into itself.", info: "Choose a folder outside of it.")
+            return
+        case .allowed:
+            break
+        }
+        let isDirectory = url.hasDirectoryPath
+        let destination = Self.normalized(folder.appending(path: url.lastPathComponent), isDirectory: isDirectory)
+        guard !FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) else {
+            showAlert("“\(url.lastPathComponent)” already exists in “\(folder.lastPathComponent)”.",
+                      info: "Rename one of them first.")
             return
         }
         do {

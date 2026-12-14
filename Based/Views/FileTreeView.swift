@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The sidebar: a header on the title bar row, then the file tree, Find in Project
 /// or the changed files.
@@ -180,6 +181,16 @@ struct FileTreeView: View {
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
             .editorScrollIndicators()
+            // A drop on the empty area below the rows moves into the project folder; rows take their own.
+            .onDrop(of: [.fileURL], delegate: TreeMoveDropDelegate(workspace: workspace, folder: workspace.root.url))
+            .overlay {
+                if workspace.dropTargetFolder == workspace.root.url {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color.accentColor, lineWidth: 2)
+                        .padding(2)
+                        .allowsHitTesting(false)
+                }
+            }
             // ⇧⌘E puts the keyboard here; Escape gives it back to the editor.
             .focused($isTreeFocused)
             .onChange(of: isTreeFocused) { _, focused in workspace.isTreeFocused = focused }
@@ -269,6 +280,10 @@ struct FileTreeView: View {
             ))
             .background(FileTreeDragSource(rows: rows, isEnabled: workspace.treeEdit == nil) { url in
                 draggedURL = workspace.selection == url ? nil : url
+                workspace.treeDragURL = url
+            } onDragEnd: {
+                workspace.treeDragURL = nil
+                workspace.dropTargetFolder = nil
             } onOptionClick: { url in
                 workspace.openInNewPane(url)
             })
@@ -623,6 +638,7 @@ private struct FileTreeDragSource: NSViewRepresentable {
     let rows: [FileTreeView.TreeRow]
     let isEnabled: Bool
     let onDragStart: (URL) -> Void
+    let onDragEnd: () -> Void
     /// A file was clicked with ⌥ held, which opens it in a new pane.
     let onOptionClick: (URL) -> Void
 
@@ -632,6 +648,7 @@ private struct FileTreeDragSource: NSViewRepresentable {
         view.rows = rows
         view.isEnabled = isEnabled
         view.onDragStart = onDragStart
+        view.onDragEnd = onDragEnd
         view.onOptionClick = onOptionClick
     }
 
@@ -643,6 +660,7 @@ private struct FileTreeDragSource: NSViewRepresentable {
         var rows: [FileTreeView.TreeRow] = []
         var isEnabled = true
         var onDragStart: (URL) -> Void = { _ in }
+        var onDragEnd: () -> Void = {}
         var onOptionClick: (URL) -> Void = { _ in }
         private var monitor: Any?
         private var press: Press?
@@ -730,6 +748,7 @@ private struct FileTreeDragSource: NSViewRepresentable {
         }
 
         func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+            onDragEnd()
             guard let down = draggedPress?.event else { return }
             draggedPress = nil
             if let up = NSEvent.mouseEvent(with: .leftMouseUp, location: NSPoint(x: -10_000, y: -10_000), modifierFlags: [],
@@ -740,7 +759,9 @@ private struct FileTreeDragSource: NSViewRepresentable {
         }
 
         func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-            context == .outsideApplication ? [.copy, .link] : []
+            // Inside the app only a move is offered, which the tree's own folders take (#118); the editor and
+            // the terminal accept nothing but a copy, so they still refuse it.
+            context == .outsideApplication ? [.copy, .link] : .move
         }
     }
 }
@@ -822,6 +843,7 @@ private struct FileNodeRow: View {
         .tag(node.url)
         .listRowBackground(SelectionHighlight(isSelected: workspace.selection == node.url))
         .contextMenu { FileNodeMenu(node: node, workspace: workspace) }
+        .modifier(MoveDropTarget(node: node, workspace: workspace, isEnabled: !isPinned))
     }
 
     /// A link's tooltip names its target; other rows have none.
@@ -871,6 +893,69 @@ private struct FileNodeRow: View {
     }
 }
 
+/// A row as a drop target for moving: a folder takes the item into itself, a file into its own folder. The
+/// folder row that would receive it gets a highlight.
+private struct MoveDropTarget: ViewModifier {
+    let node: FileNode
+    let workspace: WorkspaceModel
+    let isEnabled: Bool
+
+    private var folder: URL { node.isDirectory ? node.url : node.url.deletingLastPathComponent() }
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content
+                .onDrop(of: [.fileURL], delegate: TreeMoveDropDelegate(workspace: workspace, folder: folder))
+                .background {
+                    if node.isDirectory, workspace.dropTargetFolder == node.url {
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(Color.accentColor.opacity(0.25))
+                            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.accentColor, lineWidth: 1.5))
+                            .padding(.vertical, -1)
+                            .padding(.horizontal, -4)
+                    }
+                }
+        } else {
+            content
+        }
+    }
+}
+
+/// Takes a drag that started in this tree and moves it into `folder` (#118). Drags from elsewhere are not
+/// accepted here: the workspace knows which item the tree is dragging.
+private struct TreeMoveDropDelegate: DropDelegate {
+    let workspace: WorkspaceModel
+    let folder: URL
+
+    private var isAccepted: Bool {
+        guard let dragged = workspace.treeDragURL else { return false }
+        return workspace.moveVerdict(dragged, into: folder) == .allowed
+    }
+
+    func validateDrop(info: DropInfo) -> Bool { isAccepted }
+
+    func dropEntered(info: DropInfo) {
+        if isAccepted { workspace.dropTargetFolder = folder }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        if isAccepted { workspace.dropTargetFolder = folder }
+        return DropProposal(operation: isAccepted ? .move : .forbidden)
+    }
+
+    func dropExited(info: DropInfo) {
+        if workspace.dropTargetFolder == folder { workspace.dropTargetFolder = nil }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        guard isAccepted, let dragged = workspace.treeDragURL else { return false }
+        workspace.dropTargetFolder = nil
+        // After the drag session has ended, so the list is not rebuilt under it.
+        DispatchQueue.main.async { workspace.move(dragged, into: folder) }
+        return true
+    }
+}
+
 /// The context menu of a file or folder in the tree.
 private struct FileNodeMenu: View {
     let node: FileNode
@@ -891,6 +976,7 @@ private struct FileNodeMenu: View {
         Divider()
         Button("Rename…") { workspace.beginRename(node.url) }
         Button("Duplicate") { workspace.duplicate(node.url) }
+        Button("Move…") { workspace.showMovePicker(for: node.url) }
         Button("Move to Trash") { workspace.moveToTrash(node.url) }
         Divider()
         Button("Show in Finder") { Finder.reveal(node.url) }

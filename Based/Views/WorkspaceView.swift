@@ -203,6 +203,9 @@ struct WorkspaceView: View {
             if workspace.isCommandPaletteVisible {
                 CommandPaletteOverlay(workspace: workspace)
             }
+            if workspace.isMovePickerVisible {
+                MovePickerOverlay(workspace: workspace)
+            }
         }
         .frame(minWidth: WorkspaceLayout.windowMinWidth, minHeight: 400)
         .windowColorDecoration(workspace)
