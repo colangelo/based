@@ -255,6 +255,9 @@ private struct EditorPane: View {
                     if workspace.showsPreview(buffer, in: pane), format == .html || format == .markdown {
                         PreviewPermissionsMenu(buffer: buffer, format: format)
                     }
+                    if format == .markdown, !workspace.showsPreview(buffer, in: pane) {
+                        WordWrapToggle()
+                    }
                     PreviewModeToggle(buffer: buffer, format: format, workspace: workspace, pane: pane)
                 }
                 // Last, so it stays in place whatever the tab has beside it.
@@ -1393,6 +1396,33 @@ private struct PreviewModeToggle: View {
         .help(KeybindSettings.shared.help(isShowingPreview ? "Show \(format.sourceName)" : "Show Preview", for: .togglePreview))
         .accessibilityLabel("Preview")
         .accessibilityAddTraits(isShowingPreview ? .isSelected : [])
+    }
+}
+
+/// Word wrap beside the preview's eye of a Markdown tab, while its source shows: prose reads better wrapped, code
+/// often doesn't (ac, 2026-12-14). The same setting as View › Word Wrap, for every editor; on like the eye when on.
+private struct WordWrapToggle: View {
+    @Bindable private var settings = EditorSettings.shared
+
+    var body: some View {
+        Button {
+            settings.wrapsLines.toggle()
+        } label: {
+            Image(systemName: "arrow.turn.down.left")
+                .frame(width: 26, height: 22)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(settings.wrapsLines ? .primary : .secondary)
+        .background {
+            if settings.wrapsLines {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(.primary.opacity(0.08))
+            }
+        }
+        .help(KeybindSettings.shared.help(settings.wrapsLines ? "Turn Word Wrap Off" : "Turn Word Wrap On", for: .toggleWordWrap))
+        .accessibilityLabel("Word Wrap")
+        .accessibilityAddTraits(settings.wrapsLines ? .isSelected : [])
     }
 }
 

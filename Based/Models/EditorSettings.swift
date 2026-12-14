@@ -34,6 +34,7 @@ final class EditorSettings {
         static let showsLineNumbers = "editorShowsLineNumbers"
         static let showsIndentGuides = "editorShowsIndentGuides"
         static let showsMinimap = "editorShowsMinimap"
+        static let showsInvisibles = "editorShowsInvisibles"
         static let rulers = "editorRulers"
         static let showsScrollBars = "showsScrollBars"
         static let showsChangesSideBySide = "changesSideBySide"
@@ -190,6 +191,15 @@ final class EditorSettings {
         didSet {
             guard showsMinimap != oldValue else { return }
             store(showsMinimap, Key.showsMinimap, isDefault: !showsMinimap)
+            NotificationCenter.default.post(name: .editorSettingsDidChange, object: self)
+        }
+    }
+
+    /// Spaces, tabs and line ends drawn as faint marks (·, →, ¬).
+    var showsInvisibles: Bool {
+        didSet {
+            guard showsInvisibles != oldValue else { return }
+            store(showsInvisibles, Key.showsInvisibles, isDefault: !showsInvisibles)
             NotificationCenter.default.post(name: .editorSettingsDidChange, object: self)
         }
     }
@@ -378,6 +388,7 @@ final class EditorSettings {
         showsLineNumbers = defaults.object(forKey: Key.showsLineNumbers) as? Bool ?? true
         showsIndentGuides = defaults.object(forKey: Key.showsIndentGuides) as? Bool ?? true
         showsMinimap = defaults.bool(forKey: Key.showsMinimap)
+        showsInvisibles = defaults.bool(forKey: Key.showsInvisibles)
         rulers = (defaults.array(forKey: Key.rulers) as? [Int]) ?? []
         showsScrollBars = defaults.object(forKey: Key.showsScrollBars) as? Bool ?? true
         showsChangesSideBySide = defaults.bool(forKey: Key.showsChangesSideBySide)

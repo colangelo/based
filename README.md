@@ -15,7 +15,8 @@ Needs macOS 26 or later.
 ## Features
 
 - **Projects.** Open a folder to get a window with a file tree. Files and folders
-  your `.gitignore` excludes are dimmed, and the tree updates as files change on disk.
+  your `.gitignore` excludes are dimmed (for a folder inside a bigger repository, the repository's rules
+  above it count too), and the tree updates as files change on disk.
   Create, rename and move files to the Trash right in the tree, and filter it as you type.
 - **A window with just an editor.** ⇧⌘N, or `based` in a terminal with no arguments, opens a
   window with one empty tab, no folder and the sidebar hidden, like a new Sublime Text window. When
@@ -87,8 +88,10 @@ Needs macOS 26 or later.
   instead of as binary files. Animated GIFs, PNGs and WebPs play, a password-protected
   PDF asks for its password, and each tab keeps its place in its video.
 - **Editing tools.** Line numbers, indent guides, rulers at the columns you choose (80,
-  or 80 and 120), an optional minimap, word wrap, go to line, toggle comment, moving or
-  duplicating lines, and find and replace in a VS Code-style widget (⌘F).
+  or 80 and 120), an optional minimap, word wrap (also a button beside a Markdown tab's preview eye),
+  invisible characters, go to line, toggle comment, moving or duplicating lines, extra carets above and
+  below that type, paste, delete, move and select together, and find and replace in a VS Code-style widget
+  (⌘F). Minified files with megabyte-long lines open without hanging.
 - **File and project statistics.** The status bubble brightens under the pointer, with a halo in
   the window's color; its ⓘ (or Edit › File Statistics…) shows the file's lines, code, comments,
   blanks, words, characters and bytes, and a tokei-style table of the project by language.
@@ -162,7 +165,9 @@ the command palette (⇧⌘P) show your current keys.
 | ⌘/ | Toggle comment |
 | ⌥↑ / ⌥↓ | Move lines up or down |
 | ⇧⌥↑ / ⇧⌥↓ | Duplicate lines up or down |
+| ⌥⌘↑ / ⌥⌘↓ | Add a caret above or below; Esc goes back to one |
 | ⌥Z | Word wrap |
+| ⌥⌘I | Invisible characters |
 | ⌘+ / ⌘− / ⌘0 | Increase, decrease or reset the font size |
 | ⌥⌘T | Next appearance: System, Light, Dark |
 

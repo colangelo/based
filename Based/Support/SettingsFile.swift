@@ -288,6 +288,7 @@ final class SettingsFile {
         bool("editor.lineNumbers", "Line numbers in the gutter.", true, \.showsLineNumbers),
         bool("editor.indentGuides", "Indent guides.", true, \.showsIndentGuides),
         bool("editor.minimap", "An overview of the file down the right edge.", false, \.showsMinimap),
+        bool("editor.invisibles", "Spaces, tabs and line ends as faint marks (·, →, ¬).", false, \.showsInvisibles),
         bool("editor.scrollBars", "Scroll bars, as macOS's own setting shows them; false for never.", true, \.showsScrollBars),
         Entry(key: "editor.rulers", help: "Columns marked by a vertical line: [] for none, [80], [80, 120]…",
               defaultValue: [Int](), current: { settings.rulers }) { value in

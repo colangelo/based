@@ -533,6 +533,8 @@ private struct EditorSettingsPane: View {
                     .settingsRow("editor.rulers", takesFocus: false)
                 Toggle("Show minimap", isOn: $settings.showsMinimap)
                     .settingsRow("editor.minimap")
+                Toggle("Show invisible characters", isOn: $settings.showsInvisibles)
+                    .settingsRow("editor.invisibles")
                 Toggle("Show scroll bars", isOn: $settings.showsScrollBars)
                     .settingsRow("editor.scrollBars")
                     .help("As macOS shows them (System Settings › Appearance › Show scroll bars). Off: never, though the trackpad and wheel still scroll.")

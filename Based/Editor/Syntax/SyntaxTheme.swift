@@ -45,6 +45,14 @@ nonisolated enum SyntaxTheme: String, CaseIterable, Identifiable, Sendable {
             : NSColor(white: 0, alpha: 0.10)
     }
 
+    /// Marks for spaces, tabs and line ends: light gray, a little stronger than
+    /// the indent guides so the small marks still read.
+    static let invisible = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(white: 1, alpha: 0.28)
+            : NSColor(white: 0, alpha: 0.25)
+    }
+
     // MARK: Theme surface
 
     /// A theme that brings its own colors for the editor (background and plain text) and the window around it, as

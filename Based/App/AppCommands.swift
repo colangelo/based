@@ -359,6 +359,12 @@ struct AppCommands: Commands {
                 set: { settings.showsMinimap = $0 }
             ))
 
+            Toggle("Invisible Characters", isOn: Binding(
+                get: { settings.showsInvisibles },
+                set: { settings.showsInvisibles = $0 }
+            ))
+            .keybindShortcut(for: .toggleInvisibles, keybinds)
+
             Menu("Appearance") {
                 ForEach(EditorSettings.Appearance.allCases) { appearance in
                     Toggle(appearance.title, isOn: Binding(
@@ -427,6 +433,11 @@ struct AppCommands: Commands {
             editorAction("Move Line Down", #selector(EditorTextView.moveLinesDown(_:)), .moveLineDown)
             editorAction("Duplicate Line Up", #selector(EditorTextView.duplicateLinesUp(_:)), .duplicateLineUp)
             editorAction("Duplicate Line Down", #selector(EditorTextView.duplicateLinesDown(_:)), .duplicateLineDown)
+
+            Divider()
+
+            editorAction("Add Caret Above", #selector(EditorTextView.addCaretAbove(_:)), .addCaretAbove)
+            editorAction("Add Caret Below", #selector(EditorTextView.addCaretBelow(_:)), .addCaretBelow)
         }
     }
 

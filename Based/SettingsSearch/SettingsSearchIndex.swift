@@ -72,6 +72,7 @@ enum SettingsSearchIndex {
         SettingsSearchEntry("editor.indentGuides", "Show indent guides", section: "Display", pane: .editor, ["whitespace", "vertical lines"]),
         SettingsSearchEntry("editor.rulers", "Rulers", section: "Display", pane: .editor, ["column", "80", "120", "margin", "line length"]),
         SettingsSearchEntry("editor.minimap", "Show minimap", section: "Display", pane: .editor, ["overview", "outline", "scroll map"]),
+        SettingsSearchEntry("editor.invisibles", "Show invisible characters", section: "Display", pane: .editor, ["whitespace", "spaces", "tabs", "line ends", "hidden characters"]),
         SettingsSearchEntry("editor.scrollBars", "Show scroll bars", section: "Display", pane: .editor, ["scrollbar"]),
         SettingsSearchEntry("editor.wrapsLines", "Wrap long lines", section: "Display", pane: .editor, ["word wrap", "soft wrap", "line wrapping"]),
         SettingsSearchEntry("editor.cursor.style", "Style", section: "Cursor", pane: .editor, ["caret", "bar", "block", "underline", "shape"]),

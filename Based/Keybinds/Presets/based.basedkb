@@ -505,6 +505,33 @@
             ]
         },
         {
+            "id": "add_caret_above",
+            "title": "Add Caret Above",
+            "key": "↑",
+            "mods": [
+                "opt",
+                "cmd"
+            ]
+        },
+        {
+            "id": "add_caret_below",
+            "title": "Add Caret Below",
+            "key": "↓",
+            "mods": [
+                "opt",
+                "cmd"
+            ]
+        },
+        {
+            "id": "toggle_invisibles",
+            "title": "Invisible Characters",
+            "key": "i",
+            "mods": [
+                "opt",
+                "cmd"
+            ]
+        },
+        {
             "id": "toggle_word_wrap",
             "title": "Word Wrap",
             "key": "z",
