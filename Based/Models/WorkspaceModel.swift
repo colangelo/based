@@ -103,7 +103,7 @@ final class WorkspaceModel {
     @ObservationIgnored private weak var responderBeforeMovePicker: NSResponder?
     /// The item the Move… command acts on, fixed when the palette opens: the palette takes the keyboard from
     /// the tree, so asking later would not know which of the tree or the tab it came from.
-    @ObservationIgnored private var paletteMoveCandidate: URL?
+    @ObservationIgnored private var paletteFileTarget: URL?
     @ObservationIgnored private var isRunningFromPalette = false
     /// The file or folder dragged from this tree while the drag lasts, and the folder it is over (for the
     /// highlight). Only a drag that started here is accepted as a move.
@@ -1116,19 +1116,26 @@ final class WorkspaceModel {
         DispatchQueue.main.async { controller.goToLine(line) }
     }
 
-    // MARK: Move…
+    // MARK: Move…, and the tree's other file actions in the File menu
 
-    /// What Move… acts on: the tree's selected item when the tree has the keyboard, else the active tab's
-    /// file; nil when it is not inside the project.
-    var moveCandidate: URL? {
-        let url = isCommandPaletteVisible || isRunningFromPalette ? paletteMoveCandidate : (isTreeFocused ? selection : activeTab)
+    /// What the File menu's Rename…, Duplicate, Move… and Move to Trash act on: the tree's selected item when
+    /// the tree has the keyboard, else the active tab's file; nil when it is not inside the project.
+    var fileTarget: URL? {
+        let url = isCommandPaletteVisible || isRunningFromPalette ? paletteFileTarget : (isTreeFocused ? selection : activeTab)
         guard !isScratch, let url, contains(url) else { return nil }
         return url
     }
 
-    /// Move… (File menu, palette, the tree's menu): opens the folder picker for `url`, by default `moveCandidate`.
+    /// Rename… from the File menu or the palette: the name field in the item's row, revealed first.
+    func renameFileTarget() {
+        guard let url = fileTarget else { return }
+        reveal(url)
+        beginRename(url)
+    }
+
+    /// Move… (File menu, palette, the tree's menu): opens the folder picker for `url`, by default `fileTarget`.
     func showMovePicker(for url: URL? = nil) {
-        guard let url = url ?? moveCandidate, contains(url) else { return }
+        guard let url = url ?? fileTarget, contains(url) else { return }
         hideQuickOpen()
         hideCommandPalette()
         treeEdit = nil
@@ -1163,7 +1170,7 @@ final class WorkspaceModel {
         }
         hideQuickOpen()
         hideMovePicker()
-        paletteMoveCandidate = moveCandidate
+        paletteFileTarget = fileTarget
         responderBeforePalette = window?.firstResponder
         commandPalette.prepare()
         withAnimation(.snappy(duration: 0.18)) { isCommandPaletteVisible = true }

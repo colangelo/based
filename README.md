@@ -17,7 +17,7 @@ Needs macOS 26 or later.
 - **Projects.** Open a folder to get a window with a file tree. Files and folders
   your `.gitignore` excludes are dimmed (for a folder inside a bigger repository, the repository's rules
   above it count too), and the tree updates as files change on disk.
-  Create, rename, move (drag a row onto a folder, or Move… from the menu and the command palette) and trash files right in the tree, and filter it as you type.
+  Create, rename, duplicate, move (drag a row onto a folder) and trash files right in the tree, and filter it as you type. Rename…, Duplicate, Move… and Move to Trash are also in the File menu and the command palette, for the selected item or the open file.
 - **A window with just an editor.** ⇧⌘N, or `based` in a terminal with no arguments, opens a
   window with one empty tab, no folder and the sidebar hidden, like a new Sublime Text window. When
   you save, you choose a folder and a name, and the window becomes the project window of that folder

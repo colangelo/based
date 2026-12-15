@@ -132,8 +132,19 @@ struct AppCommands: Commands {
             Button("Keep My Edits Over Disk") { workspace?.activeBuffer?.keepEditsOverDisk() }
                 .disabled(workspace?.activeBuffer?.isChangedOnDisk != true)
 
-            // The tree's selected item when the tree has the keyboard, else the active tab's file (#118).
+            // The tree's row actions, for the tree's selected item when the tree has the keyboard, else the
+            // active tab's file (#118, #120). No key equivalents: the tree's own keys (Return, ⌘D, ⌘⌫) would
+            // take the editor's ⌘D and ⌘⌫ from it.
+            Button("Rename…") { workspace?.renameFileTarget() }
+                .disabled(workspace == nil || workspace?.isScratch == true)
+
+            Button("Duplicate") { if let url = workspace?.fileTarget { workspace?.duplicate(url) } }
+                .disabled(workspace == nil || workspace?.isScratch == true)
+
             Button("Move…") { workspace?.showMovePicker() }
+                .disabled(workspace == nil || workspace?.isScratch == true)
+
+            Button("Move to Trash") { if let url = workspace?.fileTarget { workspace?.moveToTrash(url) } }
                 .disabled(workspace == nil || workspace?.isScratch == true)
 
             Divider()
