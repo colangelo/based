@@ -246,8 +246,9 @@ final class GitModel {
                     self.hasReportedUntrusted = true
                     self.onFailure?(Failure(
                         title: "Based runs no git in this folder",
-                        details: "\(untrusted.prefix(1).uppercased() + untrusted.dropFirst()). Source Control, line blame "
-                            + "and the changes view stay off here; check that file before you trust this folder."
+                        details: "Git could start a program from this repository's own settings: \(untrusted). So Source "
+                            + "Control, line blame and the changes view are off in this window. To turn them on, remove "
+                            + "that setting from the file once you know what it does, then reopen the window."
                     ))
                 }
                 if !self.isStale { break }

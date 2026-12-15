@@ -693,12 +693,18 @@ nonisolated enum Git {
     }
 
 
+    /// Config sections only `git difftool` and `git mergetool` read.
+    static let toolOnlySections: Set<String> = ["difftool", "mergetool"]
+
     /// A config key git runs as a program, or that could pull in one. Keys come lowercased from `git config --list`,
     /// except for a subsection (`filter.<Name>.clean`).
     static func runsProgram(key: String, value: String) -> Bool {
         let parts = key.lowercased().split(separator: ".", omittingEmptySubsequences: false).map(String.init)
         guard parts.count >= 2, let section = parts.first, let variable = parts.last else { return false }
-        // `*.command`, `core.alternateRefsCommand`; `difftool.<tool>.cmd` and `mergetool.<tool>.cmd`.
+        // `difftool.<tool>.*` and `mergetool.<tool>.*` (Tower writes them) are read only by `git difftool` and
+        // `git mergetool`, which Based never runs; the trust suite fails if it ever does (#121, security f337176).
+        if parts.count == 3, toolOnlySections.contains(section) { return false }
+        // `*.command`, `core.alternateRefsCommand`, and every other `*.cmd`.
         if variable.hasSuffix("command") || variable == "cmd" { return true }
         let hasSubsection = parts.count >= 3
         switch (section, variable) {
