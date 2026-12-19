@@ -615,6 +615,9 @@ final class EditorBuffer: Identifiable {
         getxattr(url.path(percentEncoded: false), "com.apple.quarantine", nil, 0, 0, 0) >= 0
     }
 
+    /// Its window's reading choices, for the Markdown preview (#124).
+    var reading: ReadingStyle?
+
     private func makePreview(for controller: TextController, format: PreviewFormat) -> DocumentPreview {
         // Only its own folder for a file opened from outside; otherwise the git
         // repository it's in, or else the project, so a page can use files beside it
@@ -622,6 +625,7 @@ final class EditorBuffer: Identifiable {
         let readAccessURL = confinesToOwnFolder ? url.deletingLastPathComponent() : projectReadRoot()
         let preview = DocumentPreview(fileURL: url, format: format, readAccessURL: readAccessURL,
                                       runsScripts: runsScripts, loadsRemoteContent: loadsRemoteContent)
+        if let reading { preview.reading = reading }
         preview.onOpenFile = { [weak self] url in self?.openFile?(url) }
         preview.onType = { [weak self] characters in
             guard let self else { return }

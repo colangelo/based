@@ -80,8 +80,9 @@ Needs macOS 26 or later.
   preview. The terminal follows the shape and the blink, and can keep your shape when a program asks
   for another. While every choice is left as it is, the editor keeps the macOS cursor.
 - **Markdown preview**, with highlighted code blocks. View › Reading (or the Aa button beside
-  the preview) sets its theme (auto, light, dark), font (system, rounded, serif), size (small,
-  medium, large; ⌘+ and ⌘− still zoom) and text width (narrow, normal, wide).
+  the preview) sets the window's theme (auto, light, dark), font (system, rounded, serif), size
+  (small, medium, large; ⌘+ and ⌘− still zoom) and text width (narrow, normal, wide); Use for
+  New Windows makes them the default.
 - **CSV preview.** See `.csv` and `.tsv` files as a table.
 - **HTML preview.** `.html` files render as in a browser, with their styles and images,
   and with your unsaved changes. Scripts are off until you allow them for the file in

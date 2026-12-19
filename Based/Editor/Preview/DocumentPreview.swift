@@ -93,26 +93,23 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
         webView.underPageBackgroundColor = .clear
         webView.setValue(false, forKey: "drawsBackground")
         webView.onType = { [weak self] characters in self?.onType?(characters) }
-        applyReadingTheme()
         for name in [Notification.Name.syntaxThemeDidChange, .readingStyleDidChange, .editorFontSizeDidChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(styleDidChange), name: name, object: nil)
         }
     }
 
-    /// A forced reading theme turns the page light or dark whatever the window is (`prefers-color-scheme`
-    /// follows the web view's appearance).
-    private func applyReadingTheme() {
-        webView.appearance = switch EditorSettings.shared.readingTheme {
-        case .auto: nil
-        case .light: NSAppearance(named: .aqua)
-        case .dark: NSAppearance(named: .darkAqua)
-        }
+    /// Its window's reading choices (`WorkspaceModel.reading`); set before the first `show`.
+    var reading = ReadingStyle() {
+        didSet { styleDidChange() }
     }
 
-    /// Swaps in the new colors, font, size or width without reloading, so the scroll position stays.
-    @objc private func styleDidChange() {
-        applyReadingTheme()
-        guard let data = try? JSONEncoder().encode(Self.css), let css = String(data: data, encoding: .utf8) else { return }
+    /// Swaps in the new colors, font, size or width without reloading, so the scroll position stays. Another
+    /// window's reading choices are not this one's.
+    @objc private func styleDidChange(_ note: Notification? = nil) {
+        if note?.name == .readingStyleDidChange, note?.object as AnyObject? !== reading { return }
+        guard format != .html else { return }
+        webView.appearance = reading.appearance
+        guard let data = try? JSONEncoder().encode(Self.css(reading)), let css = String(data: data, encoding: .utf8) else { return }
         webView.evaluateJavaScript("{ const style = document.querySelector('head > style'); if (style) style.textContent = \(css); }", in: nil, in: .defaultClient) { _ in }
     }
 
@@ -172,7 +169,7 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
             // Set with the load it belongs to, not before: a page still loading from
             // an earlier call would take it when it finishes.
             self.pendingLine = line
-            self.webView.loadHTMLString(Self.page(body: body, isTable: format.isTable), baseURL: self.baseURL)
+            self.webView.loadHTMLString(Self.page(body: body, isTable: format.isTable, reading: self.reading), baseURL: self.baseURL)
         }
     }
 
@@ -417,10 +414,10 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
         return directory.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? directory
     }
 
-    private static func page(body: String, isTable: Bool) -> String {
+    private static func page(body: String, isTable: Bool, reading: ReadingStyle) -> String {
         """
         <!doctype html>
-        <html><head><meta charset="utf-8"><meta http-equiv="x-dns-prefetch-control" content="off"><style>\(css)</style></head>
+        <html><head><meta charset="utf-8"><meta http-equiv="x-dns-prefetch-control" content="off"><style>\(css(reading))</style></head>
         <body\(isTable ? " class=\"csv\"" : "")><article>\(body)</article></body></html>
         """
     }
@@ -440,7 +437,7 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
         return (light, dark)
     }
 
-    private static var css: String {
+    private static func css(_ reading: ReadingStyle) -> String {
         let settings = EditorSettings.shared
         let size = Int(settings.fontSize) + 1
         // Code in the editor's font, when one is chosen in Settings.
@@ -451,13 +448,13 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
         :root { color-scheme: light dark; }
         html, body { background: transparent; margin: 0; }
         body {
-          font: \(settings.readingFontSize)px/1.55 \(settings.readingFont.stack);
+          font: \(reading.fontSize)px/1.55 \(reading.font.stack);
           color: rgba(0, 0, 0, 0.86);
           -webkit-font-smoothing: antialiased;
         }
-        \(settings.readingThemeCSS)
+        \(reading.themeCSS)
         /* The text column, as wide as View › Reading › Width says, in the middle of the pane (#124). */
-        article { padding: 24px 32px 48px; max-width: \(settings.readingWidth.characters)ch; margin: 0 auto; }
+        article { padding: 24px 32px 48px; max-width: \(reading.width.characters)ch; margin: 0 auto; }
         h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 1.4em 0 0.6em; font-weight: 650; }
         h1 { font-size: 2.1em; line-height: 1.1; } h2 { font-size: 1.4em; line-height: 1.2; } h3 { font-size: 1.2em; }
         h1, h2 { padding-bottom: 0.3em; border-bottom: 1px solid rgba(128, 128, 128, 0.25); }

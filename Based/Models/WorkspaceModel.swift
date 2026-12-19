@@ -23,6 +23,8 @@ final class WorkspaceModel {
 
     let kind: Kind
     let rootURL: URL
+    /// This window's Markdown preview theme, font, size and width (View › Reading, the preview's Aa menu; #124).
+    let reading = ReadingStyle()
     let root: FileNode
     var readerFile: URL? {
         if case .reader(let file) = kind { file } else { nil }
@@ -1420,6 +1422,7 @@ final class WorkspaceModel {
     private func makeBuffer(for url: URL) -> EditorBuffer {
         let buffer = EditorBuffer(url: url)
         buffer.projectURL = rootURL
+        buffer.reading = reading
         buffer.setIndexContent = { [weak self, weak buffer] path, content, savesFirst in
             guard let self, let buffer else { return }
             // The same save as ⌘S: it asks before writing over a file another app
@@ -1479,6 +1482,7 @@ final class WorkspaceModel {
         var number = 1
         while taken.contains("Untitled-\(number)") { number += 1 }
         let buffer = EditorBuffer(untitledName: "Untitled-\(number)")
+        buffer.reading = reading
         buffers[buffer.url] = buffer
         paneTabs[focusedPane, default: PaneTabs()].insert(buffer.url)
         activate(buffer.url)
@@ -2101,6 +2105,7 @@ final class WorkspaceModel {
             if url.isUntitled {
                 let buffer = EditorBuffer(untitledName: url.lastPathComponent)
                 buffer.textController?.textView.string = old.textController?.textView.string ?? ""
+                buffer.reading = reading
                 buffers[url] = buffer
             } else {
                 buffers[url] = makeBuffer(for: url)

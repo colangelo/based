@@ -393,8 +393,15 @@ struct AppCommands: Commands {
                     .keybindShortcut(for: .nextAppearance, keybinds)
             }
 
-            // The Markdown preview's theme, font, size and width (#124).
-            Menu("Reading") { ReadingMenuContent() }
+            // This window's Markdown preview theme, font, size and width, and the defaults for new windows (#124).
+            Menu("Reading") {
+                if let workspace {
+                    ReadingMenuContent(style: workspace.reading)
+                    Divider()
+                    Button("Use for New Windows") { workspace.reading.useForNewWindows() }
+                }
+            }
+            .disabled(workspace == nil)
 
             Divider()
 

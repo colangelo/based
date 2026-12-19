@@ -8,7 +8,7 @@ extension Notification.Name {
     static let editorSettingsDidChange = Notification.Name("EditorSettingsDidChange")
     static let syntaxThemeDidChange = Notification.Name("SyntaxThemeDidChange")
     static let changesLayoutDidChange = Notification.Name("ChangesLayoutDidChange")
-    /// The preview's reading theme, font, size or width changed (#124).
+    /// A window's reading theme, font, size or width changed (#124); the object is its `ReadingStyle`.
     static let readingStyleDidChange = Notification.Name("ReadingStyleDidChange")
 }
 
@@ -375,7 +375,8 @@ final class EditorSettings {
 
     // MARK: Reading (the Markdown preview, #124)
 
-    /// ac's picks on the pages: rounded, large, wide; the theme follows the window.
+    /// What a new window's `ReadingStyle` starts from. ac's picks on the pages: rounded, large, wide; the theme
+    /// follows the window.
     static let defaultReadingTheme = ReadingTheme.auto
     static let defaultReadingFont = ReadingFont.rounded
     static let defaultReadingSize = ReadingSize.large
@@ -397,7 +398,6 @@ final class EditorSettings {
     private func storeReading<T: ReadingChoice>(_ value: T, _ oldValue: T, _ key: String, _ defaultValue: T) {
         guard value != oldValue else { return }
         store(value.rawValue, key, isDefault: value == defaultValue)
-        NotificationCenter.default.post(name: .readingStyleDidChange, object: self)
     }
 
     var canIncreaseFontSize: Bool { fontSize < Self.fontSizeRange.upperBound }

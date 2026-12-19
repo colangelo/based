@@ -253,7 +253,7 @@ private struct EditorPane: View {
                 // The changes cover the source and the preview alike.
                 if let buffer, let format = buffer.previewFormat, !workspace.showsChanges(buffer, in: pane) {
                     if workspace.showsPreview(buffer, in: pane), format == .markdown {
-                        ReadingMenu()
+                        ReadingMenu(style: workspace.reading)
                     }
                     if workspace.showsPreview(buffer, in: pane), format == .html || format == .markdown {
                         PreviewPermissionsMenu(buffer: buffer, format: format)
@@ -1429,11 +1429,14 @@ private struct WordWrapToggle: View {
     }
 }
 
-/// The Markdown preview's reading choices (View › Reading), beside its shield, as Safari's Reader puts its Aa.
+/// This window's Markdown preview reading choices (View › Reading), beside its shield, as Safari's Reader puts
+/// its Aa.
 private struct ReadingMenu: View {
+    let style: ReadingStyle
+
     var body: some View {
         Menu {
-            ReadingMenuContent()
+            ReadingMenuContent(style: style)
         } label: {
             Image(systemName: "textformat.size")
                 .frame(width: 26, height: 22)

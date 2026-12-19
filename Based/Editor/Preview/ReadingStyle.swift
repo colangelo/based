@@ -55,16 +55,54 @@ enum ReadingWidth: String, ReadingChoice {
     }
 }
 
-extension EditorSettings {
-    /// The preview's text size: the reading size, scaled as the editor font is from its default.
-    var readingFontSize: Double {
-        (readingSize.points * Double(fontSize / Self.defaultFontSize) * 10).rounded() / 10
+/// One window's reading choices (#124: per window, ac 2026-12-19). A new window starts from the defaults in
+/// `EditorSettings`, which View › Reading › Use for New Windows sets; the window's own choices end with it.
+@Observable
+final class ReadingStyle {
+    var theme: ReadingTheme { didSet { if theme != oldValue { changed() } } }
+    var font: ReadingFont { didSet { if font != oldValue { changed() } } }
+    var size: ReadingSize { didSet { if size != oldValue { changed() } } }
+    var width: ReadingWidth { didSet { if width != oldValue { changed() } } }
+
+    init(settings: EditorSettings = .shared) {
+        theme = settings.readingTheme
+        font = settings.readingFont
+        size = settings.readingSize
+        width = settings.readingWidth
     }
 
-    /// The preview's page under a forced theme, which can differ from the window's: an opaque page in the pages
-    /// neutrals (ac/frontend `kit/tokens.css`) instead of the window's glass.
-    var readingThemeCSS: String {
-        switch readingTheme {
+    /// Its previews restyle; the notification's object is this style, so other windows' previews don't.
+    private func changed() {
+        NotificationCenter.default.post(name: .readingStyleDidChange, object: self)
+    }
+
+    func useForNewWindows(settings: EditorSettings = .shared) {
+        settings.readingTheme = theme
+        settings.readingFont = font
+        settings.readingSize = size
+        settings.readingWidth = width
+    }
+
+    /// The text size: the reading size, scaled as the editor font is from its default (⌘+ and ⌘−).
+    var fontSize: Double {
+        let settings = EditorSettings.shared
+        return (size.points * Double(settings.fontSize / EditorSettings.defaultFontSize) * 10).rounded() / 10
+    }
+
+    /// A forced theme turns the page light or dark whatever the window is: `prefers-color-scheme` follows the web
+    /// view's appearance.
+    var appearance: NSAppearance? {
+        switch theme {
+        case .auto: nil
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        }
+    }
+
+    /// Under a forced theme, which can differ from the window's: an opaque page in the pages neutrals
+    /// (ac/frontend `kit/tokens.css`) instead of the window's glass.
+    var themeCSS: String {
+        switch theme {
         case .auto: ""
         case .light: "html { background: #fafaf9; }"
         case .dark: "html { background: #1c1917; }"
@@ -72,27 +110,27 @@ extension EditorSettings {
     }
 }
 
-/// View › Reading and the preview's Aa menu: the four choices, each a checked list, so the palette (⇧⌘P) lists
-/// every one.
+/// View › Reading and the preview's Aa menu: one window's four choices, each a checked list, so the palette
+/// (⇧⌘P) lists every one.
 struct ReadingMenuContent: View {
-    @Bindable private var settings = EditorSettings.shared
+    @Bindable var style: ReadingStyle
 
     var body: some View {
-        section("Theme", \.readingTheme)
+        section("Theme", \.theme)
         Divider()
-        section("Font", \.readingFont)
+        section("Font", \.font)
         Divider()
-        section("Size", \.readingSize)
+        section("Size", \.size)
         Divider()
-        section("Width", \.readingWidth)
+        section("Width", \.width)
     }
 
-    private func section<T: ReadingChoice>(_ name: String, _ path: ReferenceWritableKeyPath<EditorSettings, T>) -> some View {
+    private func section<T: ReadingChoice>(_ name: String, _ path: ReferenceWritableKeyPath<ReadingStyle, T>) -> some View {
         Section(name) {
             ForEach(Array(T.allCases)) { choice in
                 Toggle(choice.title, isOn: Binding(
-                    get: { settings[keyPath: path] == choice },
-                    set: { if $0 { settings[keyPath: path] = choice } }
+                    get: { style[keyPath: path] == choice },
+                    set: { if $0 { style[keyPath: path] = choice } }
                 ))
             }
         }
