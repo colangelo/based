@@ -7,8 +7,9 @@ import SwiftUI
 /// A folder opens as a project. A file opens as a tab in the open project that
 /// contains it; otherwise in a window for the recent project or git repository it
 /// belongs to, or else for the folder it's in. A Markdown or HTML file no open
-/// project contains opens in a reader window instead: the one for its folder if
-/// there is one.
+/// project contains opens in a reader window instead, rooted where a project
+/// window would be: the open reader that contains it if there is one, so two
+/// documents of one repository share a window as tabs.
 ///
 /// Observable for its list of open project windows only, which Settings › Fonts & Colors › Window Color lists: it
 /// missed a window opened or closed while Settings was open.
@@ -111,7 +112,7 @@ final class ExternalOpener {
 
     // MARK: Reader windows
 
-    /// Reader windows by the folder their first file is in.
+    /// Reader windows by their root (`projectFolder(for:)` of their first file).
     @ObservationIgnored private var readers: [String: WeakWorkspace] = [:]
     /// More files for a reader window that is still opening.
     @ObservationIgnored private var pendingReaderFiles: [String: [URL]] = [:]
@@ -142,9 +143,17 @@ final class ExternalOpener {
         }
     }
 
-    /// The folder's own path, symlinks resolved, as `/tmp` and `/private/tmp` are one place.
+    /// The root a reader window for `file` gets, symlinks resolved, as `/tmp` and `/private/tmp` are one place.
     private static func readerKey(for file: URL) -> String {
-        components(file.deletingLastPathComponent()).joined(separator: "/")
+        components(projectFolder(for: file)).joined(separator: "/")
+    }
+
+    /// The open reader with the deepest root above `url`.
+    private func openReader(containing url: URL) -> WorkspaceModel? {
+        readers.values
+            .compactMap(\.workspace)
+            .filter { Self.relativeComponents(of: url, in: $0.rootURL) != nil }
+            .max { Self.components($0.rootURL).count < Self.components($1.rootURL).count }
     }
 
     /// A tab in the reader, showing the preview, and the file shown in the tree
@@ -197,10 +206,10 @@ final class ExternalOpener {
             return
         }
         // Not in an open project: a reader window (see `WorkspaceModel.readerFile`),
-        // one per folder, so files from the same folder share a window as tabs.
+        // one per repository, so its documents share a window as tabs.
         if isReadable {
             let key = Self.readerKey(for: url)
-            if let reader = readers[key]?.workspace {
+            if let reader = openReader(containing: url) {
                 openInReader(url, reader)
                 reader.window?.makeKeyAndOrderFront(nil)
             } else if pendingReaderFiles[key] != nil {

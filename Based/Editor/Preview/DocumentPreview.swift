@@ -93,14 +93,25 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
         webView.underPageBackgroundColor = .clear
         webView.setValue(false, forKey: "drawsBackground")
         webView.onType = { [weak self] characters in self?.onType?(characters) }
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(syntaxThemeDidChange),
-            name: .syntaxThemeDidChange, object: nil
-        )
+        applyReadingTheme()
+        for name in [Notification.Name.syntaxThemeDidChange, .readingStyleDidChange, .editorFontSizeDidChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(styleDidChange), name: name, object: nil)
+        }
     }
 
-    /// Swaps in the new code colors without reloading, so the scroll position stays.
-    @objc private func syntaxThemeDidChange() {
+    /// A forced reading theme turns the page light or dark whatever the window is (`prefers-color-scheme`
+    /// follows the web view's appearance).
+    private func applyReadingTheme() {
+        webView.appearance = switch EditorSettings.shared.readingTheme {
+        case .auto: nil
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        }
+    }
+
+    /// Swaps in the new colors, font, size or width without reloading, so the scroll position stays.
+    @objc private func styleDidChange() {
+        applyReadingTheme()
         guard let data = try? JSONEncoder().encode(Self.css), let css = String(data: data, encoding: .utf8) else { return }
         webView.evaluateJavaScript("{ const style = document.querySelector('head > style'); if (style) style.textContent = \(css); }", in: nil, in: .defaultClient) { _ in }
     }
@@ -430,7 +441,8 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
     }
 
     private static var css: String {
-        let size = Int(EditorSettings.shared.fontSize) + 1
+        let settings = EditorSettings.shared
+        let size = Int(settings.fontSize) + 1
         // Code in the editor's font, when one is chosen in Settings.
         let codeFont = EditorSettings.shared.fontFamily.map { "\"\($0.replacingOccurrences(of: "\"", with: ""))\", " } ?? ""
         let link = EditorSettings.shared.syntaxTheme.linkPair
@@ -439,13 +451,15 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
         :root { color-scheme: light dark; }
         html, body { background: transparent; margin: 0; }
         body {
-          font: \(size)px/1.6 -apple-system, BlinkMacSystemFont, sans-serif;
+          font: \(settings.readingFontSize)px/1.55 \(settings.readingFont.stack);
           color: rgba(0, 0, 0, 0.86);
           -webkit-font-smoothing: antialiased;
         }
-        article { padding: 24px 32px 48px; }
+        \(settings.readingThemeCSS)
+        /* The text column, as wide as View › Reading › Width says, in the middle of the pane (#124). */
+        article { padding: 24px 32px 48px; max-width: \(settings.readingWidth.characters)ch; margin: 0 auto; }
         h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 1.4em 0 0.6em; font-weight: 650; }
-        h1 { font-size: 1.9em; } h2 { font-size: 1.45em; } h3 { font-size: 1.2em; }
+        h1 { font-size: 2.1em; line-height: 1.1; } h2 { font-size: 1.4em; line-height: 1.2; } h3 { font-size: 1.2em; }
         h1, h2 { padding-bottom: 0.3em; border-bottom: 1px solid rgba(128, 128, 128, 0.25); }
         article > :first-child { margin-top: 0; }
         p, ul, ol, blockquote, pre, table { margin: 0 0 1em; }
@@ -476,7 +490,8 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
         /* CSV: a table as wide as its columns. The page scrolls both ways, under a
            header row that stays at the top. Borders are drawn per cell, as collapsed
            ones don't move with a sticky row. */
-        .csv article { width: max-content; padding: 16px 20px 40px; }
+        .csv { font: \(size)px/1.6 -apple-system, BlinkMacSystemFont, sans-serif; }
+        .csv article { width: max-content; max-width: none; margin: 0; padding: 16px 20px 40px; }
         .csv table { display: table; overflow: visible; border-collapse: separate; border-spacing: 0; font-size: 0.92em; line-height: 1.45; }
         .csv th, .csv td { border-width: 0 1px 1px 0; padding: 5px 12px; vertical-align: top; }
         .csv th > div, .csv td > div { max-width: 32em; overflow: hidden; text-overflow: ellipsis; white-space: pre; }

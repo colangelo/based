@@ -393,6 +393,9 @@ struct AppCommands: Commands {
                     .keybindShortcut(for: .nextAppearance, keybinds)
             }
 
+            // The Markdown preview's theme, font, size and width (#124).
+            Menu("Reading") { ReadingMenuContent() }
+
             Divider()
 
             // ⌘= also zooms in; see EditorSettings.installKeyboardShortcuts().

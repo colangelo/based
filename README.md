@@ -79,7 +79,9 @@ Needs macOS 26 or later.
   underline, or the standard bar in the editor and block in the terminal; a block is solid and as tall as a letter, with the letter under it in reverse, as a terminal draws it), how fast it blinks, its color (the text's, the accent or one of your own), and a trail (it slides in the editor, or Comet: a glowing streak from the old place to the new one that fades tail first in a fifth of a second, drawn over the whole window, so it crosses panes, the editor and the terminal), with a live
   preview. The terminal follows the shape and the blink, and can keep your shape when a program asks
   for another. While every choice is left as it is, the editor keeps the macOS cursor.
-- **Markdown preview**, with highlighted code blocks.
+- **Markdown preview**, with highlighted code blocks. View › Reading (or the Aa button beside
+  the preview) sets its theme (auto, light, dark), font (system, rounded, serif), size (small,
+  medium, large; ⌘+ and ⌘− still zoom) and text width (narrow, normal, wide).
 - **CSV preview.** See `.csv` and `.tsv` files as a table.
 - **HTML preview.** `.html` files render as in a browser, with their styles and images,
   and with your unsaved changes. Scripts are off until you allow them for the file in
@@ -115,8 +117,9 @@ Needs macOS 26 or later.
   are on the welcome window.
 - **A reader for Markdown and HTML.** A `.md` or `.html` file opened from Finder or
   `open` gets a reader window: the rendered page, no sidebar, no terminal; files from
-  the same folder share it as tabs. Files from outside start with scripts and remote
-  content blocked; the shield menu in the title bar allows them per file.
+  the same repository (outside one, the same folder) share it as tabs. Files from
+  outside start with scripts and remote content blocked; the shield menu in the title
+  bar allows them per file.
 - **Works with Finder.** Use Open With, drop files on the Dock icon, or run
   `open -a Based <path>`. Drag a file or folder out of the sidebar, or the project's
   folder icon from beside its name, to hand it to Terminal, Finder or another app.

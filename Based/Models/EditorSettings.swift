@@ -8,6 +8,8 @@ extension Notification.Name {
     static let editorSettingsDidChange = Notification.Name("EditorSettingsDidChange")
     static let syntaxThemeDidChange = Notification.Name("SyntaxThemeDidChange")
     static let changesLayoutDidChange = Notification.Name("ChangesLayoutDidChange")
+    /// The preview's reading theme, font, size or width changed (#124).
+    static let readingStyleDidChange = Notification.Name("ReadingStyleDidChange")
 }
 
 /// App-wide editor preferences, saved in UserDefaults. Each value is stored only
@@ -49,6 +51,10 @@ final class EditorSettings {
         static let restoresTabs = "restoresOpenTabs"
         static let reopensWindows = "reopensWindows"
         static let pinsParentFolders = "fileTreePinsParentFolders"
+        static let readingTheme = "readingTheme"
+        static let readingFont = "readingFont"
+        static let readingSize = "readingSize"
+        static let readingWidth = "readingWidth"
     }
 
     /// Font size of the editor text; the line-number gutter scales with it.
@@ -367,6 +373,33 @@ final class EditorSettings {
         }
     }
 
+    // MARK: Reading (the Markdown preview, #124)
+
+    /// ac's picks on the pages: rounded, large, wide; the theme follows the window.
+    static let defaultReadingTheme = ReadingTheme.auto
+    static let defaultReadingFont = ReadingFont.rounded
+    static let defaultReadingSize = ReadingSize.large
+    static let defaultReadingWidth = ReadingWidth.wide
+
+    var readingTheme: ReadingTheme {
+        didSet { storeReading(readingTheme, oldValue, Key.readingTheme, Self.defaultReadingTheme) }
+    }
+    var readingFont: ReadingFont {
+        didSet { storeReading(readingFont, oldValue, Key.readingFont, Self.defaultReadingFont) }
+    }
+    var readingSize: ReadingSize {
+        didSet { storeReading(readingSize, oldValue, Key.readingSize, Self.defaultReadingSize) }
+    }
+    var readingWidth: ReadingWidth {
+        didSet { storeReading(readingWidth, oldValue, Key.readingWidth, Self.defaultReadingWidth) }
+    }
+
+    private func storeReading<T: ReadingChoice>(_ value: T, _ oldValue: T, _ key: String, _ defaultValue: T) {
+        guard value != oldValue else { return }
+        store(value.rawValue, key, isDefault: value == defaultValue)
+        NotificationCenter.default.post(name: .readingStyleDidChange, object: self)
+    }
+
     var canIncreaseFontSize: Bool { fontSize < Self.fontSizeRange.upperBound }
     var canDecreaseFontSize: Bool { fontSize > Self.fontSizeRange.lowerBound }
     var isDefaultFontSize: Bool { fontSize == Self.defaultFontSize }
@@ -404,6 +437,10 @@ final class EditorSettings {
         restoresTabs = defaults.object(forKey: Key.restoresTabs) as? Bool ?? true
         reopensWindows = defaults.object(forKey: Key.reopensWindows) as? Bool ?? true
         pinsParentFolders = defaults.object(forKey: Key.pinsParentFolders) as? Bool ?? true
+        readingTheme = defaults.string(forKey: Key.readingTheme).flatMap(ReadingTheme.init(rawValue:)) ?? Self.defaultReadingTheme
+        readingFont = defaults.string(forKey: Key.readingFont).flatMap(ReadingFont.init(rawValue:)) ?? Self.defaultReadingFont
+        readingSize = defaults.string(forKey: Key.readingSize).flatMap(ReadingSize.init(rawValue:)) ?? Self.defaultReadingSize
+        readingWidth = defaults.string(forKey: Key.readingWidth).flatMap(ReadingWidth.init(rawValue:)) ?? Self.defaultReadingWidth
     }
 
     private func store(_ value: Any?, _ key: String, isDefault: Bool) {

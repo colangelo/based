@@ -313,6 +313,11 @@ final class SettingsFile {
         choice("theme.windowBackground", "The window behind the editor.", EditorSettings.WindowBackground.translucent, \.windowBackground),
         bool("theme.glass", "Liquid Glass on the editor and panels.", true, \.usesGlassEffect),
 
+        choice("preview.theme", "The Markdown preview's page: auto follows the window.", EditorSettings.defaultReadingTheme, \.readingTheme),
+        choice("preview.font", "The Markdown preview's text font.", EditorSettings.defaultReadingFont, \.readingFont),
+        choice("preview.size", "The Markdown preview's text size; ⌘+ and ⌘− scale it with the editor's.", EditorSettings.defaultReadingSize, \.readingSize),
+        choice("preview.width", "The Markdown preview's text column.", EditorSettings.defaultReadingWidth, \.readingWidth),
+
         Entry(key: "window.colorStyle", help: "How a window shows its color: \(WindowColorStyle.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ", ")).",
               defaultValue: WindowColors.defaultStyle.rawValue, current: { WindowColors.shared.style.rawValue }) { value in
             guard let raw = value as? String, let style = WindowColorStyle(rawValue: raw) else { return false }
