@@ -84,6 +84,11 @@ struct CLITarget: Equatable {
     var url: URL
     var line: Int
 
+    /// What is sent to the app, and what a `--wait` waits on: the path as typed, made absolute, its symlinks kept, so a
+    /// link opens under its own name as it does from Finder. The app resolves it once, opens what it resolved to and
+    /// answers by this path (`CLIWaits`, #101).
+    var path: String { url.path(percentEncoded: false) }
+
     /// `argument` as a path, or as `path:line` / `path:line:column` when the whole is not a path itself (the column
     /// is not used). Nil when it names nothing.
     init?(_ argument: String, in folder: URL) {

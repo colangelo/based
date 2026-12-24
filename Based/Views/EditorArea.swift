@@ -463,6 +463,7 @@ private struct EditorTabBar: View {
                         let isDragged = drag?.tab == url
                         EditorTab(
                             url: url,
+                            name: workspace.buffers[url]?.name ?? url.lastPathComponent,
                             isActive: url == workspace.activeTab(in: pane),
                             isPassing: url == workspace.passingTab(in: pane),
                             isInFocusedPane: pane == workspace.focusedPane,
@@ -903,6 +904,8 @@ enum TabDragEvent {
 
 private struct EditorTab: View {
     let url: URL
+    /// The buffer's name: a file opened from outside by a symlink is titled with the link's (#101).
+    let name: String
     /// The tab its pane shows.
     let isActive: Bool
     /// The next file the keys reach in the tree takes its place.
@@ -938,9 +941,9 @@ private struct EditorTab: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            FileIcon(url: url)
+            FileIcon(url: url.deletingLastPathComponent().appending(path: name))
                 .font(.caption)
-            Text(url.lastPathComponent)
+            Text(name)
                 .font(.callout)
                 .lineLimit(1)
                 .strikethrough(isMissing)

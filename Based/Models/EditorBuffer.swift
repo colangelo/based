@@ -110,7 +110,12 @@ final class EditorBuffer: Identifiable {
     var isRestricted: Bool { confinesToOwnFolder }
 
     var id: URL { url }
-    var name: String { url.lastPathComponent }
+    /// What its tab is titled: the file's own name, or for one opened from outside by a symlink, the link's, as
+    /// Finder shows it (#101). The name also picks the language and the preview, as it did when such a file was
+    /// opened through the link: a `README.md` that links to a page is shown as Markdown, not run as HTML.
+    private(set) var name: String
+    /// `url` under `name`, for what is told from the name.
+    private var namedURL: URL { url.deletingLastPathComponent().appending(path: name) }
 
     /// The file's editor: the one in the pane last used, when several panes show it.
     var textController: TextController? {
@@ -378,7 +383,9 @@ final class EditorBuffer: Identifiable {
 
     /// An empty, untitled file, e.g. "Untitled-1".
     init(untitledName name: String) {
-        url = URL.untitled(name)
+        let url = URL.untitled(name)
+        self.url = url
+        self.name = url.lastPathComponent
         isUntitled = true
         encoding = .utf8
         let controller = TextController(text: "", language: nil)
@@ -394,10 +401,14 @@ final class EditorBuffer: Identifiable {
         return isDirty
     }
 
-    init(url: URL) {
+    /// `name`, when given, titles the tab in place of the file's own name (see `name`).
+    init(url: URL, named name: String? = nil) {
         self.url = url
+        let name = name ?? url.lastPathComponent
+        self.name = name
         isUntitled = false
-        let format = PreviewFormat(url: url)
+        let namedURL = url.deletingLastPathComponent().appending(path: name)
+        let format = PreviewFormat(url: namedURL)
         previewFormat = format
         // A page's scripts could send what the preview can read anywhere: opt in, per file.
         if format == .html { runsScripts = false }
@@ -476,7 +487,7 @@ final class EditorBuffer: Identifiable {
         self.encoding = encoding
         hasByteOrderMark = TextFile.hasByteOrderMark(data, encoding: encoding)
         savedText = text as NSString
-        let controller = TextController(text: text, language: SyntaxLanguage(url: url))
+        let controller = TextController(text: text, language: SyntaxLanguage(url: namedURL))
         content = .text(controller)
         controller.buffer = self
         controller.updateStatus()
@@ -493,7 +504,7 @@ final class EditorBuffer: Identifiable {
 
     // MARK: Status
 
-    var language: SyntaxLanguage? { SyntaxLanguage(url: url) }
+    var language: SyntaxLanguage? { SyntaxLanguage(url: namedURL) }
 
     /// e.g. "UTF-8", for the status bar.
     var encodingName: String {
@@ -524,6 +535,8 @@ final class EditorBuffer: Identifiable {
     /// new location (and language, if the extension changed).
     func move(to newURL: URL) {
         url = newURL
+        // Renamed in Based: the file's own name from here on.
+        name = newURL.lastPathComponent
         let newFormat = PreviewFormat(url: newURL)
         // Renamed into an HTML page: its scripts start off, as for one opened as HTML (ac/security#81).
         if newFormat == .html, previewFormat != .html { runsScripts = false }

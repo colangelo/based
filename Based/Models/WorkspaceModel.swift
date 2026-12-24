@@ -1585,7 +1585,7 @@ final class WorkspaceModel {
         if buffer.textController != nil {
             buffer.revertToDisk()
         } else {
-            buffers[url] = makeBuffer(for: url)
+            buffers[url] = makeBuffer(for: url, named: buffer.name)
         }
     }
 
@@ -1593,7 +1593,7 @@ final class WorkspaceModel {
         for url in openTabs {
             guard let buffer = buffers[url], buffer.syncWithDisk() else { continue }
             // An image or other non-text file changed: read it again.
-            buffers[url] = makeBuffer(for: url)
+            buffers[url] = makeBuffer(for: url, named: buffer.name)
         }
     }
 
@@ -1653,9 +1653,10 @@ final class WorkspaceModel {
     /// `preferSource` is set: something in the text is about to be gone to, or typed.
     /// A file the keys are passing in the tree (`isPassing`) goes in the pane's preview tab, the next such file's
     /// unless something keeps it; the keyboard stays in the tree (`EditorFocus`).
-    func open(_ url: URL, preferSource: Bool = false, isPassing: Bool = false) {
+    /// A file not open yet is titled `name` when one is given: the link it came by from outside (#101).
+    func open(_ url: URL, preferSource: Bool = false, isPassing: Bool = false, named name: String? = nil) {
         if buffers[url] == nil {
-            let buffer = makeBuffer(for: url)
+            let buffer = makeBuffer(for: url, named: name)
             buffer.awaitsPreferredView = true
             buffers[url] = buffer
         }
@@ -1711,8 +1712,8 @@ final class WorkspaceModel {
         }
     }
 
-    private func makeBuffer(for url: URL) -> EditorBuffer {
-        let buffer = EditorBuffer(url: url)
+    private func makeBuffer(for url: URL, named name: String? = nil) -> EditorBuffer {
+        let buffer = EditorBuffer(url: url, named: name)
         buffer.projectURL = rootURL
         buffer.reading = reading
         buffer.setIndexContent = { [weak self, weak buffer] path, content, savesFirst in
@@ -2416,7 +2417,7 @@ final class WorkspaceModel {
                 buffer.reading = reading
                 buffers[url] = buffer
             } else {
-                buffers[url] = makeBuffer(for: url)
+                buffers[url] = makeBuffer(for: url, named: old.name)
             }
         }
         // The shells keep running: a first save must not end what the user started in the terminal.

@@ -18,7 +18,8 @@ struct Keybind: Codable, Hashable {
     
     /// A key that macOS can't use as a shortcut without ⌘ or ⌃: in the editor, ⌥ or
     /// ⇧⌥ with it types a character ("Ω" for ⌥Z, a no-break space for ⌥Space) before a
-    /// menu item sees the key. Only the arrows, which are function keys, are safe.
+    /// menu item sees the key. Only the arrows, F1-F12, Home, End and the page keys,
+    /// which AppKit calls function keys, are safe.
     var typesCharacter: Bool {
         guard modifiers.isDisjoint(with: [.command, .control]) else { return false }
         let scalar = key.unicodeScalars.first!.value
@@ -254,7 +255,7 @@ extension Keybind {
 extension Keybind {
 
     /// "ctrl+cmd+1", as the settings file writes a keybind: modifiers in ⌃⌥⇧⌘ order, then the key, named as
-    /// the presets name special keys ("tab", "⏎", "↑").
+    /// the presets name special keys ("tab", "⏎", "↑", "f5", "pageup").
     var fileString: String {
         var parts: [String] = []
         if modifiers.contains(.control) { parts.append("ctrl") }
@@ -314,12 +315,23 @@ extension Keybind {
         case downArrow = "↓"
         case leftArrow = "←"
         case rightArrow = "→"
+        case f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12
+        case home
+        case end
+        case pageUp = "pageup"
+        case pageDown = "pagedown"
         
         var title: String {
             switch self {
             case .escape: "esc"
             // As macOS menus write it; preset files name the key "⏎".
             case .return: "↩"
+            // The function keys and the four above the arrows, as macOS menus write them.
+            case .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12: self.rawValue.uppercased()
+            case .home: "↖"
+            case .end: "↘"
+            case .pageUp: "⇞"
+            case .pageDown: "⇟"
             default: self.rawValue.capitalized
             }
         }
@@ -334,7 +346,28 @@ extension Keybind {
             case .downArrow: .downArrow
             case .leftArrow: .leftArrow
             case .rightArrow: .rightArrow
+            case .home: .home
+            case .end: .end
+            case .pageUp: .pageUp
+            case .pageDown: .pageDown
+            // AppKit's characters for them (NSF1FunctionKey on), which SwiftUI has no name for.
+            case .f1: Self.functionKey(NSF1FunctionKey)
+            case .f2: Self.functionKey(NSF2FunctionKey)
+            case .f3: Self.functionKey(NSF3FunctionKey)
+            case .f4: Self.functionKey(NSF4FunctionKey)
+            case .f5: Self.functionKey(NSF5FunctionKey)
+            case .f6: Self.functionKey(NSF6FunctionKey)
+            case .f7: Self.functionKey(NSF7FunctionKey)
+            case .f8: Self.functionKey(NSF8FunctionKey)
+            case .f9: Self.functionKey(NSF9FunctionKey)
+            case .f10: Self.functionKey(NSF10FunctionKey)
+            case .f11: Self.functionKey(NSF11FunctionKey)
+            case .f12: Self.functionKey(NSF12FunctionKey)
             }
+        }
+        
+        private static func functionKey(_ code: Int) -> KeyEquivalent {
+            KeyEquivalent(Character(UnicodeScalar(UInt32(code))!))
         }
         
         static let byCharacterMap = Dictionary(

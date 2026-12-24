@@ -219,8 +219,8 @@ private struct KeybindRecorderView: View {
         guard let keybind = Keybind(event: event) else {
             errorMessage = flags.isDisjoint(with: [.command, .option, .control])
                 ? "A keybind needs ⌘, ⌥ or ⌃."
-                // The function keys, Home, End, Page Up and Down and Forward Delete.
-                : "Based can bind a letter, a digit, punctuation, space, tab, esc, return or an arrow, not this key."
+                // Delete, Forward Delete, F13 and up, and the keypad's Clear.
+                : "Based can bind a letter, a digit, punctuation, space, tab, esc, return, an arrow, F1–F12, Home, End, Page Up or Page Down, not this key."
             return nil
         }
 

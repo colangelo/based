@@ -146,10 +146,11 @@ Needs macOS 26 or later.
 
 ## Keyboard shortcuts
 
-These are the defaults. Settings › Keybinds switches to the VS Code or Xcode preset, or records your own keys for
-any command; it refuses a key another command already has, marks one that only clashes on your current keyboard layout
-or that no key there types, and works on any layout. Menus, tooltips and the command palette (⇧⌘P) show your current
-keys. The first three rows are the same in every preset and can't be changed.
+These are the defaults. Settings › Keybinds switches to the VS Code or Xcode preset, or records your own keys for any
+command (F1–F12, Home, End and Page Up and Down too, with ⌘, ⌥ or ⌃); it refuses a key another command already has,
+marks one that only clashes on your current keyboard layout or that no key there types, and works on any layout.
+Menus, tooltips and the command palette (⇧⌘P) show your current keys. The first three rows are the same in every
+preset and can't be changed.
 
 | Shortcut | Action |
 |---|---|

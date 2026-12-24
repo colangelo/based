@@ -7,8 +7,8 @@ final class CLIBridge {
     static let shared = CLIBridge()
     private init() {}
 
-    /// Paths `--wait`s are waiting on, with their tokens: two can wait on one file.
-    private var waiting: [String: Set<String>] = [:]
+    /// The `--wait`s waiting on a file: two can wait on one.
+    private var waiting = CLIWaits()
     /// This launch's key (`CLIMessage.keyURL`); without one, no request is taken.
     private var key: Data?
     /// The tokens of requests already taken: one seen by another process and sent again is refused.
@@ -52,24 +52,26 @@ final class CLIBridge {
         case "open":
             let paths = info["paths"] as? [String] ?? []
             let lines = info["lines"] as? [Int] ?? []
-            let urls = paths.map { URL(filePath: $0) }
+            // Each path as the CLI typed it, a link with its own name, resolved here once: the file it names now is
+            // the one decided on and opened, under the link's name (#101).
+            let files = paths.map { OutsideFile(URL(filePath: $0)) }
             if info["wait"] as? Bool == true {
-                for url in urls { waiting[CLIMessage.key(url), default: []].insert(token) }
+                for (path, file) in zip(paths, files) { waiting.add(token: token, path: path, file: file) }
             }
-            for (url, line) in zip(urls, lines) where line > 0 {
-                ExternalOpener.shared.setLine(line, for: url)
+            for (file, line) in zip(files, lines) where line > 0 {
+                ExternalOpener.shared.setLine(line, for: file)
             }
             lastOpen = Date()
             NSApp.activate()
-            if urls.isEmpty, info["newWindow"] as? Bool == true {
+            if files.isEmpty, info["newWindow"] as? Bool == true {
                 // `based` with no arguments: a new empty window, instead of the welcome window.
                 ExternalOpener.shared.openScratchWindow()
                 return
             }
-            if urls.isEmpty, NSApp.windows.allSatisfy({ !$0.isVisible }) {
+            if files.isEmpty, NSApp.windows.allSatisfy({ !$0.isVisible }) {
                 ExternalOpener.shared.openWindow?(id: WindowID.welcome)
             }
-            ExternalOpener.shared.open(urls)
+            ExternalOpener.shared.open(files)
         default:
             break
         }
@@ -85,13 +87,13 @@ final class CLIBridge {
         answerWaiting(on: url, kind: "failed", name: CLIMessage.failed)
     }
 
+    /// Each answer names the path its CLI sent, which is what that CLI waits on (#101).
     private func answerWaiting(on url: URL, kind: String, name: Notification.Name) {
-        guard let tokens = waiting.removeValue(forKey: CLIMessage.key(url)), let key else { return }
-        let path = CLIMessage.key(url)
-        for token in tokens {
-            let signature = CLIMessage.signature(ofAnswer: kind, token: token, path: path, key: key)
+        guard let key else { return }
+        for waiter in waiting.take(url) {
+            let signature = CLIMessage.signature(ofAnswer: kind, token: waiter.token, path: waiter.path, key: key)
             DistributedNotificationCenter.default().postNotificationName(
-                name, object: nil, userInfo: ["token": token, "path": path, "signature": signature],
+                name, object: nil, userInfo: ["token": waiter.token, "path": waiter.path, "signature": signature],
                 deliverImmediately: true
             )
         }

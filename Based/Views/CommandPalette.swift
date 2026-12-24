@@ -124,7 +124,9 @@ final class CommandPaletteModel {
         ]
         // An uppercase letter in a key equivalent means ⇧.
         if key.count == 1, key != key.lowercased(), !flags.contains(.shift) { text = text.replacingOccurrences(of: "⌘", with: "⇧⌘") }
-        return text + (named[key] ?? key.uppercased())
+        // F1-F12, Home, End and the page keys by the names the keybinds give them.
+        let special = key.count == 1 ? Keybind.SpecialKey.byCharacterMap[key.first!]?.title : nil
+        return text + (named[key] ?? special ?? key.uppercased())
     }
 }
 

@@ -199,6 +199,17 @@ enum SystemKeyCommand: String, CaseIterable, Identifiable {
     case screenshotTools
     case lookUp
     case dock
+    // Keyboard navigation and Accessibility (System Settings › Keyboard › Keyboard Shortcuts), on by default.
+    case keyboardAccess
+    case focusMenuBar
+    case focusDock
+    case focusWindow
+    case focusToolbar
+    case focusFloatingWindow
+    case tabFocusMode
+    case focusStatusMenus
+    case voiceOver
+    case accessibilityShortcuts
     
     var title: String {
         switch self {
@@ -256,6 +267,16 @@ enum SystemKeyCommand: String, CaseIterable, Identifiable {
         case .screenshotTools: "Screenshot and recording options (macOS)"
         case .lookUp: "Look Up (macOS)"
         case .dock: "Hide or show the Dock (macOS)"
+        case .keyboardAccess: "Turn keyboard access on or off (macOS)"
+        case .focusMenuBar: "Move focus to the menu bar (macOS)"
+        case .focusDock: "Move focus to the Dock (macOS)"
+        case .focusWindow: "Move focus to the active or next window (macOS)"
+        case .focusToolbar: "Move focus to the window toolbar (macOS)"
+        case .focusFloatingWindow: "Move focus to the floating window (macOS)"
+        case .tabFocusMode: "Change the way Tab moves focus (macOS)"
+        case .focusStatusMenus: "Move focus to status menus (macOS)"
+        case .voiceOver: "Turn VoiceOver on or off (macOS)"
+        case .accessibilityShortcuts: "Accessibility Shortcuts (macOS)"
         }
     }
     
@@ -313,6 +334,16 @@ enum SystemKeyCommand: String, CaseIterable, Identifiable {
         case .screenshotTools: .init(key: "5", modifiers: [.shift, .command])!
         case .lookUp: .init(key: "d", modifiers: [.control, .command])!
         case .dock: .init(key: "d", modifiers: [.option, .command])!
+        case .keyboardAccess: .init(key: Keybind.SpecialKey.f1.keyEquivalent, modifiers: .control)!
+        case .focusMenuBar: .init(key: Keybind.SpecialKey.f2.keyEquivalent, modifiers: .control)!
+        case .focusDock: .init(key: Keybind.SpecialKey.f3.keyEquivalent, modifiers: .control)!
+        case .focusWindow: .init(key: Keybind.SpecialKey.f4.keyEquivalent, modifiers: .control)!
+        case .focusToolbar: .init(key: Keybind.SpecialKey.f5.keyEquivalent, modifiers: .control)!
+        case .focusFloatingWindow: .init(key: Keybind.SpecialKey.f6.keyEquivalent, modifiers: .control)!
+        case .tabFocusMode: .init(key: Keybind.SpecialKey.f7.keyEquivalent, modifiers: .control)!
+        case .focusStatusMenus: .init(key: Keybind.SpecialKey.f8.keyEquivalent, modifiers: .control)!
+        case .voiceOver: .init(key: Keybind.SpecialKey.f5.keyEquivalent, modifiers: .command)!
+        case .accessibilityShortcuts: .init(key: Keybind.SpecialKey.f5.keyEquivalent, modifiers: [.option, .command])!
         }
     }
 }

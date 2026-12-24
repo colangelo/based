@@ -11,6 +11,9 @@ import SwiftUI
 /// window would be: the open reader that contains it if there is one, so two
 /// documents of one repository share a window as tabs.
 ///
+/// Each comes as an `OutsideFile`, its symlinks resolved once: everything here is
+/// decided on the file it resolved to, and that file opens, under the name it came by (#101).
+///
 /// Observable for its list of open project windows only, which Settings › Fonts & Colors › Window Color lists: it
 /// missed a window opened or closed while Settings was open.
 @Observable
@@ -55,7 +58,7 @@ final class ExternalOpener {
     }
 
     /// Requests that came in before any window could open others (at launch).
-    @ObservationIgnored private var queued: [URL] = []
+    @ObservationIgnored private var queued: [OutsideFile] = []
     /// Files to open once their project's window has loaded.
     @ObservationIgnored private var pendingFiles: [RecentProject.ID: [URL]] = [:]
     private var workspaces: [WeakWorkspace] = []
@@ -64,16 +67,24 @@ final class ExternalOpener {
         weak var workspace: WorkspaceModel?
     }
 
+    /// Finder, the Dock, the Open panel and the rest: each resolved here, once.
     func open(_ urls: [URL]) {
-        queued += urls
+        open(urls.map(OutsideFile.init))
+    }
+
+    /// `based`, whose paths `CLIBridge` resolved as they arrived.
+    func open(_ files: [OutsideFile]) {
+        queued += files
         flush()
     }
 
-    /// Lines to go to once these files open (`based file:line`), by `CLIMessage.key`.
+    /// Lines to go to once these files open (`based file:line`), by `OutsideFile.key`.
     @ObservationIgnored private var pendingLines: [String: Int] = [:]
+    /// The names files that came by a link open under, by `OutsideFile.key`.
+    @ObservationIgnored private var pendingNames: [String: String] = [:]
 
-    func setLine(_ line: Int, for url: URL) {
-        pendingLines[CLIMessage.key(url)] = line
+    func setLine(_ line: Int, for file: OutsideFile) {
+        pendingLines[file.key] = line
     }
 
     // MARK: Project windows
@@ -183,21 +194,26 @@ final class ExternalOpener {
         for _ in 0..<queuedScratchWindows { openWindow(id: WindowID.scratch, value: UUID()) }
         queuedScratchWindows = 0
         guard !queued.isEmpty else { return }
-        let urls = queued
+        let files = queued
         queued = []
-        for url in urls {
-            open(url, openWindow: openWindow)
+        for file in files {
+            open(file, openWindow: openWindow)
         }
     }
 
-    private func open(_ url: URL, openWindow: OpenWindowAction) {
-        // Through a link: a symlink to a folder is a folder (the key itself doesn't follow links).
-        let isDirectory = (try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+    private func open(_ file: OutsideFile, openWindow: OpenWindowAction) {
+        // Only `url` from here on: the link it may have come by is never looked at again (#101).
+        let url = file.url
+        // Resolved, so a symlink to a folder is a folder (the key itself doesn't follow links).
+        let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
         if isDirectory {
             ProjectOpener(openWindow: openWindow).open(url: url)
             return
         }
-        let isReadable = Self.opensInReader(url)
+        if let name = file.linkName { pendingNames[file.key] = name }
+        // By the name the tab will show, as its buffer picks Markdown or HTML by it: a `README.md` that links to a
+        // page is read as Markdown, not run as HTML.
+        let isReadable = Self.opensInReader(url.deletingLastPathComponent().appending(path: file.name))
         if let workspace = openWorkspace(containing: url) {
             let wentToLine = open(url, in: workspace)
             // Markdown and HTML from outside are opened to be read, so they show as
@@ -237,14 +253,16 @@ final class ExternalOpener {
     private func didNotOpen(_ urls: [URL]) {
         for url in urls {
             pendingLines[CLIMessage.key(url)] = nil
+            pendingNames[CLIMessage.key(url)] = nil
             CLIBridge.shared.openFailed(url)
         }
     }
 
     /// Opens `url` as a tab, its folder spelled the way the project spells its own
     /// files (e.g. `/tmp` vs `/private/tmp`) so it matches the tree's rows and other
-    /// tabs. The name stays the one it was opened by: a `README.md` that is a symlink
-    /// to a page is shown as Markdown, not run as HTML. Being from outside, its
+    /// tabs. A file that came by a link is titled with the link's name, which also picks
+    /// how it is shown: a `README.md` that is a symlink to a page is shown as Markdown,
+    /// not run as HTML. Being from outside, its
     /// preview gets no scripts, web or files beyond its folder until allowed. `true` if it went to a line
     /// (`based file:line`).
     @discardableResult
@@ -259,7 +277,8 @@ final class ExternalOpener {
                 .appending(path: url.lastPathComponent, directoryHint: .notDirectory)
         }
         let line = pendingLines.removeValue(forKey: CLIMessage.key(url))
-        workspace.open(target, preferSource: line != nil)
+        let name = pendingNames.removeValue(forKey: CLIMessage.key(url))
+        workspace.open(target, preferSource: line != nil, named: name)
         if fromOutside { workspace.buffers[target]?.restrictForOutsideOpen() }
         workspace.reveal(target)
         if let line { workspace.goToLine(line) }

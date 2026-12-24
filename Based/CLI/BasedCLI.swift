@@ -32,7 +32,7 @@ enum BasedCLI {
             }
             return status
         case .open(let targets, let wait):
-            let paths = targets.map { CLIMessage.key($0.url) }
+            let paths = targets.map(\.path)
             return send(
                 ["command": "open", "paths": paths, "lines": targets.map(\.line), "wait": wait, "newWindow": paths.isEmpty],
                 waitingOn: wait ? Set(paths) : [], bringToFront: true
