@@ -157,7 +157,7 @@ keys. The first three rows are the same in every preset and can't be changed.
 | ⇧⌘S / ⌥⌘S / ⇧⌘W | Save as, save all, close the window |
 | ⌘] / ⌘[ | Indent or outdent the selected lines |
 | ⇧⌘N | New window: an empty editor, no folder, until the first save |
-| ⇧⌘1 | The Welcome window |
+| ⌃⌘1 | The Welcome window |
 | ⌥⌘N | New folder in the file tree |
 | ⌘P | Quick Open |
 | ⇧⌘P | Command palette: every command, including those with no key |
@@ -167,7 +167,7 @@ keys. The first three rows are the same in every preset and can't be changed.
 | ⌘L | Go to Line |
 | ⌃⇧G | Source Control (changed files, commit, branches, history), with the keyboard in the commit message; Esc goes back to the editor |
 | Source Control › Switch Branch… | The branch picker: ↑/↓ or ⌃N/⌃P to pick, Return to switch, ⌘Return for a new branch, ⌥Return to merge, ⌘⌫ to delete, ⌘R to rename |
-| ⌥⌘D | Show or hide the active file's changes |
+| ⌃⇧D | Show or hide the active file's changes (⌥⇧⌘Return in the Xcode preset) |
 | ⌃⇧H | The active file's history |
 | ⌃⇧B | Line Blame in the status bar |
 | ⌃⌘G / ⌃⌘H / ⌃⌘B | Show the project, its history or the file's blame in Tower |

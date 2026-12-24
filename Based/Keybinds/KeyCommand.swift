@@ -198,6 +198,7 @@ enum SystemKeyCommand: String, CaseIterable, Identifiable {
     case screenshotArea
     case screenshotTools
     case lookUp
+    case dock
     
     var title: String {
         switch self {
@@ -254,6 +255,7 @@ enum SystemKeyCommand: String, CaseIterable, Identifiable {
         case .screenshotArea: "Screenshot of an area (macOS)"
         case .screenshotTools: "Screenshot and recording options (macOS)"
         case .lookUp: "Look Up (macOS)"
+        case .dock: "Hide or show the Dock (macOS)"
         }
     }
     
@@ -310,6 +312,7 @@ enum SystemKeyCommand: String, CaseIterable, Identifiable {
         case .screenshotArea: .init(key: "4", modifiers: [.shift, .command])!
         case .screenshotTools: .init(key: "5", modifiers: [.shift, .command])!
         case .lookUp: .init(key: "d", modifiers: [.control, .command])!
+        case .dock: .init(key: "d", modifiers: [.option, .command])!
         }
     }
 }

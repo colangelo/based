@@ -418,7 +418,7 @@ final class SettingsFile {
             KeybindSettings.shared.applyFromFile(presetId: id)
             return true
         },
-        Entry(key: "keybinds.custom", help: "Keys of your own on top of the preset, by command id (the ids are in Settings › Keybinds and in the\npresets): welcome_window = \"ctrl+cmd+1\". Modifiers: cmd, opt, ctrl, shift. Keys: a letter, digit or punctuation,\nspace, tab, esc, return, up, down, left or right. A line that can't apply is named in Settings › General; the rest apply.",
+        Entry(key: "keybinds.custom", help: "Keys of your own on top of the preset, by command id (the ids are in Settings › Keybinds and in the\npresets): go_to_line = \"ctrl+cmd+l\". Modifiers: cmd, opt, ctrl, shift. Keys: a letter, digit or punctuation,\nspace, tab, esc, return, up, down, left or right. A line that can't apply is named in Settings › General; the rest apply.",
               defaultValue: [String: Any](), current: { KeybindSettings.shared.customKeybindStrings }) { value in
             guard let object = value as? [String: Any] else { return ["“keybinds.custom”: \(describe(value)) isn’t a table"] }
             var strings: [String: String] = [:]

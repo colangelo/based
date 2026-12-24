@@ -128,7 +128,7 @@
             "title": "Welcome Window",
             "key": "1",
             "mods": [
-                "shift",
+                "ctrl",
                 "cmd"
             ]
         },
@@ -250,8 +250,8 @@
             "title": "Show or Hide Changes",
             "key": "d",
             "mods": [
-                "opt",
-                "cmd"
+                "ctrl",
+                "shift"
             ]
         },
         {
