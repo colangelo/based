@@ -67,8 +67,18 @@ struct UnsavedChangesGuard: NSViewRepresentable {
 
         // MARK: Quitting
 
-        /// Asks about unsaved files and running terminal programs in each project window in turn. `completion(false)`
-        /// if the user cancelled in any of them.
+        /// Hot exit (#97): every window's unsaved text is copied first, so quitting asks only about what was not.
+        static func prepareForQuitting() {
+            for view in all.allObjects where view.window != nil { view.workspace?.syncBackups(wait: true) }
+        }
+
+        /// Quitting is certain: each window keeps its copies for the next launch, or drops them after Don't Save.
+        static func settleForQuitting() {
+            for view in all.allObjects { view.workspace?.settleBackups() }
+        }
+
+        /// Asks about unsaved files hot exit has not kept and running terminal programs in each project window in
+        /// turn. `completion(false)` if the user cancelled in any of them.
         static func confirmQuitting(completion: @escaping (Bool) -> Void) {
             confirm(pending[...], completion: completion)
         }
@@ -76,7 +86,7 @@ struct UnsavedChangesGuard: NSViewRepresentable {
         static var needsConfirmation: Bool { !pending.isEmpty }
 
         private static var pending: [GuardView] {
-            all.allObjects.filter { $0.window != nil && $0.workspace?.needsClosingConfirmation == true }
+            all.allObjects.filter { $0.window != nil && $0.workspace?.needsQuittingConfirmation == true }
         }
 
         private static func confirm(_ views: ArraySlice<GuardView>, completion: @escaping (Bool) -> Void) {
@@ -86,7 +96,7 @@ struct UnsavedChangesGuard: NSViewRepresentable {
             }
             if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
-            workspace.confirmClosing(in: window) { proceed in
+            workspace.confirmQuitting(in: window) { proceed in
                 if proceed {
                     confirm(views.dropFirst(), completion: completion)
                 } else {

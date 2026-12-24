@@ -36,13 +36,17 @@ final class ExternalOpener {
     private func reopenLastWindows() {
         guard !hasReopened, let openWindow else { return }
         hasReopened = true
-        guard EditorSettings.shared.reopensWindows else { return }
+        let reopensAll = EditorSettings.shared.reopensWindows
         for window in OpenWindowsStore.shared.lastSession {
             switch window {
             case .project(let id):
-                guard RecentProjectsStore.shared.projects.contains(where: { $0.id == id }) else { continue }
+                guard let project = RecentProjectsStore.shared.project(withID: id) else { continue }
+                // A window that holds unsaved text hot exit kept reopens even so: losing the text from view is
+                // worse than not following the setting (#97).
+                guard reopensAll || HotExit.Store.shared?.hasEntries(root: project.path) == true else { continue }
                 openWindow(id: WindowID.workspace, value: id)
             case .reader(let path):
+                guard reopensAll else { continue }
                 let url = URL(filePath: path)
                 guard FileManager.default.fileExists(atPath: path) else { continue }
                 pendingReaderFiles[Self.readerKey(for: url)] = []

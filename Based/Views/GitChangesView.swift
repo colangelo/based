@@ -23,7 +23,7 @@ struct GitChangesView: View {
         let snapshot = git.snapshot ?? GitStatus.Snapshot()
         VStack(alignment: .leading, spacing: 8) {
             if let pending = snapshot.pending {
-                pendingBox(pending, conflicts: snapshot.conflictCount)
+                pendingBox(pending, snapshot)
                     .padding(.horizontal, 10)
             }
             commitBox(snapshot)
@@ -63,13 +63,13 @@ struct GitChangesView: View {
 
     /// Says what git stopped in the middle of and what it's waiting for, with
     /// the two ways out.
-    private func pendingBox(_ pending: GitPendingOperation, conflicts: Int) -> some View {
+    private func pendingBox(_ pending: GitPendingOperation, _ snapshot: GitStatus.Snapshot) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Label(pendingTitle(pending), systemImage: "exclamationmark.triangle.fill")
                 .font(.caption.weight(.semibold))
                 .symbolRenderingMode(.multicolor)
                 .lineLimit(2)
-            Text(pendingNote(pending, conflicts: conflicts))
+            Text(pendingNote(snapshot))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -95,7 +95,7 @@ struct GitChangesView: View {
                 }
                 .glassButtonStyle(prominent: true)
                 .disabled(!git.canContinuePending)
-                .help(conflicts > 0 ? "Settle and stage the conflicts first" : "Go on with the \(pending.kind.command)")
+                .help(snapshot.allConflicts > 0 ? "Settle and stage the conflicts first" : "Go on with the \(pending.kind.command)")
             }
             .controlSize(.small)
         }
@@ -116,19 +116,17 @@ struct GitChangesView: View {
         }
     }
 
-    private func pendingNote(_ pending: GitPendingOperation, conflicts: Int) -> String {
-        switch conflicts {
-        case 0: "No conflicts left. Continue to finish, or abort to go back."
-        case 1: "1 file has conflicts. Fix it and stage it, then continue."
-        default: "\(conflicts.formatted()) files have conflicts. Fix them and stage them, then continue."
-        }
+    /// Counts the conflicts outside the project folder too, which the list below doesn't show (#135).
+    private func pendingNote(_ snapshot: GitStatus.Snapshot) -> String {
+        snapshot.allConflicts == 0 ? "No conflicts left. Continue to finish, or abort to go back."
+            : GitRunner.conflictsLeft(snapshot) + ", then continue."
     }
 
     // MARK: Commit
 
     private func commitBox(_ snapshot: GitStatus.Snapshot) -> some View {
         // With nothing staged, a commit takes every change, as in VS Code.
-        let commitsAll = git.commitsAllChanges && !snapshot.unstaged.isEmpty && snapshot.conflictCount == 0
+        let commitsAll = git.commitsAllChanges && !snapshot.unstaged.isEmpty && snapshot.allConflicts == 0
         return VStack(alignment: .leading, spacing: 6) {
             TextField("Message", text: $git.commitMessage, axis: .vertical)
                 .textFieldStyle(.plain)
@@ -180,7 +178,7 @@ struct GitChangesView: View {
                 .glassButtonStyle(prominent: true)
                 .disabled(!git.canCommit)
                 .help(
-                    snapshot.conflictCount > 0 ? "Settle the conflicts and stage those files first"
+                    snapshot.allConflicts > 0 ? "Settle the conflicts and stage those files first"
                         : snapshot.pending?.kind == .rebase ? "Continue the rebase: it commits this step with its own message"
                         : commitsAll ? "Stage every change and commit (⌘↩)" : "Commit the staged changes (⌘↩)"
                 )

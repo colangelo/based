@@ -448,6 +448,7 @@ final class SettingsFile {
 
         bool("projects.reopenWindows", "Reopen windows when Based starts again.", true, \.reopensWindows),
         bool("projects.restoreTabs", "Reopen a project's tabs where you left them.", true, \.restoresTabs),
+        bool("projects.hotExit", "Keep unsaved edits and untitled tabs of project windows when Based quits or crashes, and bring them back at launch. Quitting does not ask about them. The copies stay on this Mac, outside Time Machine.", true, \.keepsUnsavedEdits),
 
         bool("git.changesSideBySide", "Show a file's changes side by side instead of inline.", false, \.showsChangesSideBySide),
         bool("git.autoFetch", "Fetch from a project's remote every few minutes.", false, \.fetchesAutomatically),

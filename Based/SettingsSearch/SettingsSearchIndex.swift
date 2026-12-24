@@ -33,6 +33,7 @@ enum SettingsSearchIndex {
     private static let general: [SettingsSearchEntry] = [
         SettingsSearchEntry("general.settingsFile", "Settings file", section: "Settings file", pane: .general, ["settings.toml", "toml", "config", "open"]),
         SettingsSearchEntry("general.reopensWindows", "Reopen windows when Based starts again", section: "Projects", pane: .general, ["restore", "relaunch", "startup", "session"]),
+        SettingsSearchEntry("general.keepsUnsavedEdits", "Keep unsaved edits when Based quits", section: "Projects", pane: .general, ["hot exit", "backup", "crash", "restore", "unsaved", "recover"]),
         SettingsSearchEntry("general.restoresTabs", "Reopen a project’s tabs where you left them", section: "Projects", pane: .general, ["restore", "session", "resume"]),
         SettingsSearchEntry("general.pinsParentFolders", "Keep parent folders in view while scrolling the file tree", section: "Projects", pane: .general, ["sticky", "pin", "sidebar", "explorer"]),
         SettingsSearchEntry("general.previewsFilesWithArrowKeys", "Show files in a preview tab as the arrow keys reach them in the file tree", section: "Projects", pane: .general, ["preview", "tab", "italic", "arrow", "keys", "sidebar", "explorer", "navigate"]),

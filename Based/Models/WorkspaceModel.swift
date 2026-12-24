@@ -135,6 +135,8 @@ final class WorkspaceModel {
             // A pane that lost a file's tab has no more use for its editor on it.
             for (url, buffer) in buffers { buffer.keepEditors(in: panes(holding: url)) }
             showPreferredViews()
+            // A tab opened, closed, saved under a new name or renamed: its copy follows at once.
+            scheduleBackup(soon: true)
         }
     }
     /// The pane that menu commands act on and files open in: the one last clicked
@@ -161,6 +163,7 @@ final class WorkspaceModel {
     @ObservationIgnored private var isAccessingScope: Bool
     @ObservationIgnored private var watcher: ProjectWatcher?
     @ObservationIgnored private var terminationObserver: NSObjectProtocol?
+    @ObservationIgnored private var resignActiveObserver: NSObjectProtocol?
     @ObservationIgnored private var isRestoringSession = false
     @ObservationIgnored private var sessionSaveTask: Task<Void, Never>?
     /// Where the last Save As put its file, for closing a tab that was saved on the way.
@@ -269,15 +272,30 @@ final class WorkspaceModel {
         git.onLeavingCommits = { [weak self] leaving in self?.presentLeavingCommits(leaving) }
         git.workspaceDrop = { [weak self] stash in self?.dropStash(stash) }
         if kind == .project, restoresSession { restoreSession() }
+        // Not in a window taking a scratch window's tabs: the tabs it takes would replace the ones put back.
+        if kind == .project, restoresSession { restoreBackups() }
         terminationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.saveSession() }
         }
+        // Switching to another app is when a Mac is most often put to sleep or loses power: the copies are written now.
+        if kind == .project {
+            resignActiveObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { _ = self?.syncBackups() }
+            }
+        }
     }
 
     func close() {
         saveSession()
+        settleBackups()
+        if let resignActiveObserver {
+            NotificationCenter.default.removeObserver(resignActiveObserver)
+            self.resignActiveObserver = nil
+        }
         for url in openTabs { CLIBridge.shared.tabClosed(url) }
         // A video left playing would still be heard with its window gone.
         for buffer in buffers.values { buffer.pausePlayback() }
@@ -1727,7 +1745,13 @@ final class WorkspaceModel {
     }
 
     private func makeBuffer(for url: URL, named name: String? = nil) -> EditorBuffer {
-        let buffer = EditorBuffer(url: url, named: name)
+        wire(EditorBuffer(url: url, named: name))
+    }
+
+    /// What a file's tab asks of its window: saving before staging, opening linked files, keeping its tab once edited,
+    /// a copy of its unsaved text.
+    private func wire(_ buffer: EditorBuffer) -> EditorBuffer {
+        watchKeptText(of: buffer)
         buffer.projectURL = rootURL
         buffer.reading = reading
         buffer.setIndexContent = { [weak self, weak buffer] path, content, savesFirst in
@@ -1797,6 +1821,7 @@ final class WorkspaceModel {
         while taken.contains("Untitled-\(number)") { number += 1 }
         let buffer = EditorBuffer(untitledName: "Untitled-\(number)")
         buffer.reading = reading
+        watchKeptText(of: buffer)
         buffers[buffer.url] = buffer
         paneTabs[focusedPane, default: PaneTabs()].insert(buffer.url)
         activate(buffer.url)
@@ -2429,6 +2454,7 @@ final class WorkspaceModel {
                 let buffer = EditorBuffer(untitledName: url.lastPathComponent)
                 buffer.textController?.textView.string = old.textController?.textView.string ?? ""
                 buffer.reading = reading
+                watchKeptText(of: buffer)
                 buffers[url] = buffer
             } else {
                 buffers[url] = makeBuffer(for: url, named: old.name)
@@ -2621,6 +2647,212 @@ final class WorkspaceModel {
         return URL(filePath: absolute, directoryHint: .notDirectory)
     }
 
+    // MARK: Hot exit (#97)
+
+    /// Which buffer, at which revision of its text, a copy was written from.
+    private struct BackupStamp: Equatable {
+        let buffer: ObjectIdentifier
+        let revision: Int
+
+        /// A write that failed: the copy on disk, if any, is older than any revision, and still this window's to delete.
+        var failed: BackupStamp { BackupStamp(buffer: buffer, revision: .min) }
+    }
+
+    /// The copies this window wrote or took back at launch: the only ones it ever deletes.
+    @ObservationIgnored private var backupLedger = HotExit.Ledger<BackupStamp>()
+    @ObservationIgnored private var backupTask: Task<Void, Never>?
+    /// The first edit not copied yet, so a long run of typing is copied too (`HotExit.writeDelay`).
+    @ObservationIgnored private var firstPendingEdit: ContinuousClock.Instant?
+    /// Don't Save was chosen when the window closed or Based quit: the copies go with the edits.
+    @ObservationIgnored private var discardsUnsavedEdits = false
+    /// Every unsaved tab had its copy as it is when quitting last looked (`syncBackups(wait: true)`).
+    @ObservationIgnored private(set) var keepsAllUnsavedEdits = false
+    @ObservationIgnored private var isRestoringBackups = false
+
+    private var backupRoot: String { rootURL.path(percentEncoded: false).trimmingTrailingSlash }
+
+    private func watchKeptText(of buffer: EditorBuffer) {
+        buffer.onKeptTextChange = { [weak self, weak buffer] in
+            guard let self, let buffer else { return }
+            self.scheduleBackup(soon: !buffer.needsSaving)
+        }
+    }
+
+    /// The tabs whose text is kept now, by copy name (none with hot exit off, or outside a project window).
+    private func keptBuffers() -> [String: EditorBuffer] {
+        guard kind == .project, EditorSettings.shared.keepsUnsavedEdits else { return [:] }
+        var kept: [String: EditorBuffer] = [:]
+        for url in openTabs {
+            guard let buffer = buffers[url], let controller = buffer.textController, buffer.needsSaving else { continue }
+            // The storage's length, without a copy of the text.
+            let length = controller.textView.textStorage?.length ?? (controller.textView.string as NSString).length
+            guard HotExit.keeps(needsSaving: true, isText: true, textLength: length) else { continue }
+            kept[backupName(of: buffer)] = buffer
+        }
+        return kept
+    }
+
+    private func backupName(of buffer: EditorBuffer) -> String {
+        buffer.isUntitled
+            ? HotExit.fileName(kind: .untitled, path: buffer.url.lastPathComponent)
+            : HotExit.fileName(kind: .file, path: buffer.url.path(percentEncoded: false))
+    }
+
+    private func stamp(of buffer: EditorBuffer) -> BackupStamp {
+        BackupStamp(buffer: ObjectIdentifier(buffer), revision: buffer.textRevision)
+    }
+
+    private func backupEntry(of buffer: EditorBuffer) -> HotExit.Entry? {
+        guard let controller = buffer.textController else { return nil }
+        return HotExit.Entry(
+            kind: buffer.isUntitled ? .untitled : .file,
+            path: buffer.isUntitled ? buffer.url.lastPathComponent : buffer.url.path(percentEncoded: false),
+            text: controller.textView.string,
+            encoding: buffer.encoding.rawValue,
+            hasByteOrderMark: buffer.hasByteOrderMark,
+            baseDigest: buffer.baseDigest.map(HotExit.hex),
+            cursor: controller.cursorLocation,
+            topLine: controller.savedTopLine,
+            savedAt: .now
+        )
+    }
+
+    /// After an edit: the copies are written once typing pauses. `soon`: at once (a tab closed, saved or reverted).
+    private func scheduleBackup(soon: Bool) {
+        guard kind == .project, !isRestoringSession, !isRestoringBackups else { return }
+        let now = ContinuousClock.now
+        let first = firstPendingEdit ?? now
+        firstPendingEdit = first
+        let delay = HotExit.writeDelay(sinceFirstPendingEdit: now - first, soon: soon)
+        backupTask?.cancel()
+        backupTask = Task { [weak self] in
+            if delay > .zero { try? await Task.sleep(for: delay) }
+            guard !Task.isCancelled else { return }
+            self?.syncBackups()
+        }
+    }
+
+    /// Brings the window's copies in step with its tabs: writes the ones whose text changed, deletes those of tabs
+    /// saved, reverted or closed. `wait` (quitting): every kept tab is written again, before this returns, and
+    /// `keepsAllUnsavedEdits` says whether each unsaved tab has its copy.
+    @discardableResult
+    func syncBackups(wait: Bool = false) -> Bool {
+        backupTask?.cancel()
+        backupTask = nil
+        firstPendingEdit = nil
+        guard kind == .project, let store = HotExit.Store.shared else { return false }
+        let root = backupRoot
+        let kept = keptBuffers()
+        let wanted = kept.mapValues(stamp(of:))
+        if wait {
+            store.drain()
+            for name in backupLedger.written.keys where wanted[name] == nil { deleteBackup(name, now: true) }
+            for (name, buffer) in kept {
+                guard let stamp = wanted[name], let entry = backupEntry(of: buffer) else { continue }
+                backupLedger.written[name] = store.writeNow(entry, named: name, root: root) ? stamp : stamp.failed
+            }
+        } else {
+            let plan = backupLedger.plan(wanted: wanted)
+            for name in plan.delete { deleteBackup(name, now: false) }
+            for name in plan.write {
+                guard let buffer = kept[name], let stamp = wanted[name], let entry = backupEntry(of: buffer) else { continue }
+                // Counted as written at once, so a tab closed meanwhile has its copy deleted after it.
+                backupLedger.written[name] = stamp
+                store.write(entry, named: name, root: root) { [weak self] ok in
+                    if !ok, self?.backupLedger.written[name] == stamp { self?.backupLedger.written[name] = stamp.failed }
+                }
+            }
+        }
+        let current = unsavedBuffers.allSatisfy { buffer in
+            backupLedger.written[backupName(of: buffer)] == stamp(of: buffer)
+        }
+        if wait { keepsAllUnsavedEdits = current }
+        return current
+    }
+
+    private func deleteBackup(_ name: String, now: Bool) {
+        guard let store = HotExit.Store.shared else { return }
+        if now { store.deleteNow(named: name, root: backupRoot) } else { store.delete(named: name, root: backupRoot) }
+        backupLedger.written[name] = nil
+    }
+
+    /// Set once quitting is certain: the windows closing on the way out keep their copies.
+    static var isQuitting = false
+
+    /// The window is closing: on the way out of a quit its copies are what the next launch brings back; closed by the
+    /// user, or after Don't Save, they go (closing asked about every unsaved tab first).
+    func settleBackups() {
+        guard kind == .project else { return }
+        if Self.isQuitting, !discardsUnsavedEdits {
+            syncBackups(wait: true)
+        } else {
+            backupTask?.cancel()
+            backupTask = nil
+            for name in backupLedger.written.keys { deleteBackup(name, now: true) }
+        }
+    }
+
+    /// At launch, after the session's tabs: each unsaved tab hot exit kept comes back with its text, edited and
+    /// unsaved, at its cursor. Files on disk are never written. A file another app changed since gets the edits on
+    /// top, flagged, so Save asks; a deleted file comes back as one; a copy that is no longer needed goes; one that
+    /// can't be put back stays for a later launch.
+    private func restoreBackups() {
+        guard let store = HotExit.Store.shared else { return }
+        let found = store.entries(root: backupRoot).sorted { $0.entry.savedAt < $1.entry.savedAt }
+        guard !found.isEmpty else { return }
+        isRestoringBackups = true
+        defer { isRestoringBackups = false }
+        var added: [URL] = []
+        for (name, entry) in found {
+            let encoding = String.Encoding(rawValue: entry.encoding)
+            let buffer: EditorBuffer
+            switch entry.kind {
+            case .untitled:
+                let url = URL.untitled(entry.path)
+                guard buffers[url] == nil else { continue }
+                buffer = EditorBuffer(untitledName: entry.path)
+                buffer.reading = reading
+                watchKeptText(of: buffer)
+                buffer.textController?.textView.string = entry.text
+            case .file:
+                let url = URL(filePath: entry.path, directoryHint: .notDirectory)
+                let disk = try? Data(contentsOf: url)
+                // There but not readable (a folder now, no permission): left for a later launch.
+                if disk == nil, FileManager.default.fileExists(atPath: entry.path) { continue }
+                let restoration = HotExit.restoration(of: entry, disk: disk)
+                switch restoration {
+                case .leave:
+                    continue
+                case .redundant:
+                    store.deleteNow(named: name, root: backupRoot)
+                    continue
+                case .missingFile:
+                    guard buffers[url] == nil else { continue }
+                    buffer = wire(EditorBuffer(recovering: url, text: entry.text, encoding: encoding,
+                                               hasByteOrderMark: entry.hasByteOrderMark))
+                case .edits, .editsOverChangedFile:
+                    buffer = buffers[url] ?? makeBuffer(for: url)
+                    guard buffer.textController != nil else { continue }
+                    buffer.restoreEdits(entry.text, encoding: encoding, hasByteOrderMark: entry.hasByteOrderMark,
+                                        basedOn: entry.baseDigest.flatMap(HotExit.data(fromHex:)),
+                                        changedOnDisk: restoration == .editsOverChangedFile)
+                }
+            }
+            if buffers[buffer.url] == nil {
+                buffers[buffer.url] = buffer
+                added.append(buffer.url)
+            }
+            buffer.textController?.restorePosition(cursor: entry.cursor, topLine: entry.topLine)
+            backupLedger.written[name] = stamp(of: buffer)
+        }
+        guard !added.isEmpty else { return }
+        // Tabs the session did not have go at the end of the focused pane, and the last of them shows.
+        var tabs = paneTabs[focusedPane, default: PaneTabs()]
+        for url in added { tabs.insert(url, at: tabs.tabs.count) }
+        paneTabs[focusedPane] = tabs
+        if let active = activeTab { activate(active, keepsTab: false) }
+    }
+
     // MARK: Saving
 
     /// A saved Justfile, formatted by `just --dump` and saved again when that changes it. `just` reads the file
@@ -2728,10 +2960,28 @@ final class WorkspaceModel {
     /// `completion(true)` means go ahead: everything was saved, or the user chose not
     /// to save, and no program runs or the user chose to end them.
     func confirmClosing(in window: NSWindow, completion: @escaping (Bool) -> Void) {
+        let completion: (Bool) -> Void = { [weak self] proceed in
+            // Cancelled after Don't Save: the window stays, and so do its edits and their copies.
+            if !proceed { self?.discardsUnsavedEdits = false }
+            completion(proceed)
+        }
         confirmSaving(in: window) { [weak self] proceed in
             guard proceed, let self else { return completion(proceed) }
             self.confirmEndingTerminalJobs(in: window, completion: completion)
         }
+    }
+
+    /// Quitting asks about unsaved files only when hot exit has not kept them all (see `syncBackups(wait:)`), and
+    /// about running terminal programs as closing does.
+    var needsQuittingConfirmation: Bool {
+        (hasUnsavedChanges && !keepsAllUnsavedEdits) || hasRunningTerminalJob
+    }
+
+    /// What quitting asks in this window: as closing it, without the question about unsaved files when hot exit has
+    /// kept them all.
+    func confirmQuitting(in window: NSWindow, completion: @escaping (Bool) -> Void) {
+        guard keepsAllUnsavedEdits else { return confirmClosing(in: window, completion: completion) }
+        confirmEndingTerminalJobs(in: window, completion: completion)
     }
 
     /// Asks whether to end the programs running in this window's terminals, which closing or quitting does (#103).
@@ -2779,6 +3029,8 @@ final class WorkspaceModel {
                 let saved = unsaved.allSatisfy { !$0.needsSaving || self.save($0) }
                 completion(saved)
             case .alertSecondButtonReturn:
+                // Don't Save: hot exit must not bring the edits back either.
+                self.discardsUnsavedEdits = true
                 completion(true)
             default:
                 completion(false)

@@ -135,7 +135,9 @@ Needs macOS 26 or later.
   printed after it. Closing a terminal, its window or Based asks first while a
   program is running in it.
 - **Picks up where you left off.** Projects reopen their tabs, and recent projects
-  are on the welcome window.
+  are on the welcome window. Unsaved edits and untitled tabs of a project come back
+  too, after a crash or a force quit as well, so quitting does not ask about them
+  (Settings › General, or `projects.hotExit` in the settings file, turns this off).
 - **A reader for Markdown and HTML.** A `.md` or `.html` file no open project contains, opened from Finder,
   `open` or `based`, gets a reader window: the rendered page, no sidebar, no terminal; files from
   the same repository (outside one, the same folder) share it as tabs. Files from

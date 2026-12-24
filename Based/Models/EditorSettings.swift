@@ -51,6 +51,7 @@ final class EditorSettings {
         static let usesGlassEffect = "usesGlassEffect"
         static let restoresTabs = "restoresOpenTabs"
         static let reopensWindows = "reopensWindows"
+        static let keepsUnsavedEdits = "keepsUnsavedEdits"
         static let pinsParentFolders = "fileTreePinsParentFolders"
         static let previewsFilesWithArrowKeys = "fileTreePreviewsFilesWithArrowKeys"
         static let readingTheme = "readingTheme"
@@ -369,6 +370,15 @@ final class EditorSettings {
         }
     }
 
+    /// Hot exit (#97): keep a copy of unsaved edits and untitled tabs, so a crash or a quit loses none, and quitting
+    /// does not ask about them (see `HotExit`).
+    var keepsUnsavedEdits: Bool {
+        didSet {
+            guard keepsUnsavedEdits != oldValue else { return }
+            store(keepsUnsavedEdits, Key.keepsUnsavedEdits, isDefault: keepsUnsavedEdits)
+        }
+    }
+
     /// Reopen a project's tabs where they were left.
     var restoresTabs: Bool {
         didSet {
@@ -467,6 +477,7 @@ final class EditorSettings {
         usesGlassEffect = defaults.object(forKey: Key.usesGlassEffect) as? Bool ?? true
         restoresTabs = defaults.object(forKey: Key.restoresTabs) as? Bool ?? true
         reopensWindows = defaults.object(forKey: Key.reopensWindows) as? Bool ?? true
+        keepsUnsavedEdits = defaults.object(forKey: Key.keepsUnsavedEdits) as? Bool ?? true
         pinsParentFolders = defaults.object(forKey: Key.pinsParentFolders) as? Bool ?? true
         previewsFilesWithArrowKeys = defaults.bool(forKey: Key.previewsFilesWithArrowKeys)
         readingTheme = defaults.string(forKey: Key.readingTheme).flatMap(ReadingTheme.init(rawValue:)) ?? Self.defaultReadingTheme

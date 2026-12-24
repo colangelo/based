@@ -204,9 +204,14 @@ nonisolated enum GitStatus {
         var stashes: [GitStash] = []
         /// A merge or rebase that stopped for conflicts and hasn't been finished.
         var pending: GitPendingOperation?
+        /// While one is paused, the files with conflicts in the repository but outside the project folder, which it
+        /// waits on too. Only counted: no list here shows them (#135).
+        var conflictsElsewhere = 0
 
-        /// Files with conflicts still to settle.
+        /// Files with conflicts still to settle in the project folder.
         var conflictCount: Int { unstaged.count { $0.status == .conflicted } }
+        /// Every file with conflicts that a commit, or going on with a paused merge or rebase, waits on.
+        var allConflicts: Int { conflictCount + conflictsElsewhere }
     }
 
     /// What one run of `git status` says.
@@ -254,6 +259,18 @@ nonisolated enum GitStatus {
         // Listed only when status says there are any, which is seldom.
         if report.stashCount > 0 { snapshot.stashes = GitHistory.stashes(root: root) }
         snapshot.pending = GitPendingOperation.find(in: repository.gitDirectory)
+        // A paused merge or rebase waits on every conflict in the repository, also those outside the project folder,
+        // which status above did not look at. The index lists them; the names are only counted. Through Git.run, like
+        // every read here: the trust gate first (a diff refreshes the index, which can start an fsmonitor), then the
+        // same config overrides. `--no-relative`: a repository's `diff.relative` would leave out what is outside.
+        if !repository.prefix.isEmpty, snapshot.pending != nil, let unmerged = Git.run([
+            "--no-optional-locks", "-C", root.path(percentEncoded: false),
+            "diff", "--no-relative", "--name-only", "--diff-filter=U", "-z",
+        ]) {
+            // With its slash, so that a folder "sub" does not take in "sub2/x".
+            let folder = Data((repository.prefix.hasSuffix("/") ? repository.prefix : repository.prefix + "/").utf8)
+            snapshot.conflictsElsewhere = Set(unmerged.split(separator: 0)).count { !$0.starts(with: folder) }
+        }
         return snapshot
     }
 
@@ -427,32 +444,61 @@ nonisolated struct ProcessIdentity: Sendable, Hashable {
     let startTime: UInt64
 
     /// The process `pid` names now, or nil if there is none.
-    static func of(_ pid: pid_t) -> ProcessIdentity? {
+    static func of(_ pid: pid_t) -> ProcessIdentity? { lookUp(pid)?.identity }
+
+    /// What the kernel says of `pid` now: the process, its parent and its process group.
+    private static func lookUp(_ pid: pid_t) -> (identity: ProcessIdentity, parent: pid_t, group: pid_t)? {
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
         guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
-        return ProcessIdentity(pid: pid, startTime: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
+        let identity = ProcessIdentity(pid: pid, startTime: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
+        return (identity, pid_t(bitPattern: info.pbi_ppid), pid_t(bitPattern: info.pbi_pgid))
     }
 
     /// Whether the process that was recorded is the one running under that pid.
     func isCurrent() -> Bool { Self.of(pid) == self }
 
-    /// `pid`'s children, their children and so on, each recorded before anything is signalled.
-    static func descendants(of pid: pid_t) -> [ProcessIdentity] {
+    /// The process group the recorded process is in now, or nil when it is gone.
+    func currentGroup() -> pid_t? {
+        guard let now = Self.lookUp(pid), now.identity == self else { return nil }
+        return now.group
+    }
+
+    /// The children of `roots`, their children and so on, each recorded with its start time when it is found. A
+    /// process is walked from only while it is still the one recorded, checked before and after its children are
+    /// listed, so a pid given to another process since leads nowhere; a child counts only if the kernel names that
+    /// process as its parent.
+    static func descendants(of roots: [ProcessIdentity]) -> [ProcessIdentity] {
+        var seen = Set(roots)
         var found: [ProcessIdentity] = []
-        var queue = [pid]
+        var queue = roots
         while let parent = queue.popLast() {
-            var children = [pid_t](repeating: 0, count: 256)
-            // The buffer's size is in bytes; the result is the number of pids.
-            let count = proc_listchildpids(parent, &children, Int32(children.count * MemoryLayout<pid_t>.size))
-            guard count > 0 else { continue }
-            for child in children.prefix(Int(count)) where child > 0 {
-                guard let identity = of(child), !found.contains(identity) else { continue }
-                found.append(identity)
-                queue.append(child)
+            guard parent.isCurrent() else { continue }
+            let children = childPids(of: parent.pid)
+            guard parent.isCurrent() else { continue }
+            for child in children {
+                guard let now = lookUp(child), now.parent == parent.pid, seen.insert(now.identity).inserted else { continue }
+                found.append(now.identity)
+                queue.append(now.identity)
             }
         }
         return found
+    }
+
+    /// The pids the kernel lists as `parent`'s children now, however many. Asked with no buffer,
+    /// `proc_listchildpids` gives only a size hint, and the unit of the hint and of its result (bytes or pids) has
+    /// changed across macOS versions: the buffer is made larger than the hint, and larger again while the result fills
+    /// it in either unit.
+    private static func childPids(of parent: pid_t) -> [pid_t] {
+        var capacity = max(Int(proc_listchildpids(parent, nil, 0)), 0) + 64
+        while true {
+            var pids = [pid_t](repeating: 0, count: capacity)
+            let result = Int(proc_listchildpids(parent, &pids, Int32(capacity * MemoryLayout<pid_t>.size)))
+            guard result > 0 else { return [] }
+            // Short of the capacity counted in pids, the list is whole in either unit.
+            if result < capacity || capacity >= 1 << 20 { return pids.prefix(min(result, capacity)).filter { $0 > 0 } }
+            capacity *= 2
+        }
     }
 }
 
@@ -483,17 +529,31 @@ nonisolated final class GitCancellation: @unchecked Sendable {
     nonisolated static let killDelay: TimeInterval = 5
 
     /// Stops git and everything it started: SIGTERM to git, then to each descendant, all recorded first (git's
-    /// SIGTERM handling alone leaves a hook running, and a one-level kill misses a grandchild). Whatever is still the
-    /// same process `killDelay` seconds later gets SIGKILL. A hook that calls `setsid`, or a process orphaned before
-    /// the walk, escapes; so does a pinentry that gpg-agent started.
+    /// SIGTERM handling alone leaves a hook running, and a one-level kill misses a grandchild). `killDelay` seconds
+    /// later the tree is walked again from each recorded process that is still the same one, for what it started
+    /// meanwhile, and all of them get SIGKILL. Each signal goes to a process only after its pid and start time are
+    /// checked again. Process makes git the leader of a process group of its own, and what git starts stays in it
+    /// unless it leaves: the group gets each signal too, which reaches a process orphaned before a walk. A hook that
+    /// calls `setsid` or leaves the group, and was orphaned, escapes; so does a pinentry that gpg-agent started.
     static func terminateTree(of process: Process) {
         let pid = process.processIdentifier
         guard let root = ProcessIdentity.of(pid) else { return }
-        let tree = [root] + ProcessIdentity.descendants(of: pid)
-        for identity in tree where identity.isCurrent() { kill(identity.pid, SIGTERM) }
+        let tree = [root] + ProcessIdentity.descendants(of: [root])
+        // Only a group git leads: were git in Based's own, signalling it would stop Based.
+        let group = root.currentGroup() == root.pid ? root.pid : nil
+        send(SIGTERM, to: tree, group: group)
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + killDelay) {
-            for identity in tree where identity.isCurrent() { kill(identity.pid, SIGKILL) }
+            // A walk leaves out the processes it starts from, so this adds only what the first one did not record.
+            send(SIGKILL, to: tree + ProcessIdentity.descendants(of: tree), group: group)
         }
+    }
+
+    /// Sends `number` to each of `processes` that is still the one recorded, and to `group` while one of them is
+    /// still in it: a group's number is not given to another while it has a member, so it is still git's. Never
+    /// group 1 or below: `kill(-1)` signals every process the user has.
+    private static func send(_ number: Int32, to processes: [ProcessIdentity], group: pid_t?) {
+        if let group, group > 1, processes.contains(where: { $0.currentGroup() == group }) { kill(-group, number) }
+        for identity in processes where identity.isCurrent() { kill(identity.pid, number) }
     }
 
     /// Takes note of a command that has started; ends it if this was cancelled

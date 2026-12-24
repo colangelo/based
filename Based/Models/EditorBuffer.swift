@@ -35,15 +35,23 @@ final class EditorBuffer: Identifiable {
     /// The text differs from the file as Based last read or wrote it. Undoing back to
     /// that text clears it again.
     private(set) var isDirty = false {
-        didSet { if isDirty, !oldValue { onEdit?() } }
+        didSet {
+            if isDirty, !oldValue { onEdit?() }
+            if !isDirty, oldValue { onKeptTextChange?() }
+        }
     }
     /// Called when a file without unsaved edits gets some.
     @ObservationIgnored var onEdit: (() -> Void)?
+    /// Called on every edit, when the edits are saved or undone, and when the file is deleted or comes back: what hot
+    /// exit keeps of the tab may have changed (#97).
+    @ObservationIgnored var onKeptTextChange: (() -> Void)?
     /// The text as Based last read or wrote it, to compare edits against.
     @ObservationIgnored private var savedText: NSString = ""
     /// The file was deleted or moved away after it was opened. The tab keeps its
     /// text; saving writes the file again.
-    private(set) var isMissingOnDisk = false
+    private(set) var isMissingOnDisk = false {
+        didSet { if isMissingOnDisk != oldValue { onKeptTextChange?() } }
+    }
     /// Another app (a `git switch`, a formatter) changed the file while the tab had
     /// unsaved edits, so the edits are now on top of a version the file no longer
     /// has. Cleared by saving, reverting, keeping the edits, or the file going back
@@ -223,6 +231,7 @@ final class EditorBuffer: Identifiable {
     /// The text was edited, in whichever editor.
     func textDidChange() {
         schedulePreviewRefresh()
+        onKeptTextChange?()
     }
 
     @ObservationIgnored private var previewRefresh: Task<Void, Never>?
@@ -404,6 +413,25 @@ final class EditorBuffer: Identifiable {
             isEmpty: textController?.textView.string.isEmpty ?? true,
             isDirty: isDirty, isMissingOnDisk: isMissingOnDisk
         )
+    }
+
+    /// A file deleted since hot exit kept its unsaved text (#97): the tab has the text, flagged as deleted on disk, and
+    /// Save writes the file again.
+    init(recovering url: URL, text: String, encoding: String.Encoding, hasByteOrderMark: Bool) {
+        self.url = url
+        name = url.lastPathComponent
+        isUntitled = false
+        let format = PreviewFormat(url: url)
+        previewFormat = format
+        if format == .html { runsScripts = false }
+        self.encoding = encoding
+        self.hasByteOrderMark = hasByteOrderMark
+        isMissingOnDisk = true
+        isDirty = !text.isEmpty
+        let controller = TextController(text: text, language: SyntaxLanguage(url: url))
+        content = .text(controller)
+        controller.buffer = self
+        controller.updateStatus()
     }
 
     /// `name`, when given, titles the tab in place of the file's own name (see `name`).
@@ -878,6 +906,28 @@ final class EditorBuffer: Identifiable {
         isChangedOnDisk = false
     }
 
+    // MARK: Hot exit (#97)
+
+    /// SHA-256 of the file's bytes the text is based on, for hot exit's copy; `nil` when not known.
+    var baseDigest: Data? { diskSnapshot?.digest }
+
+    /// Puts back unsaved edits hot exit kept, over the file as it was opened: one undoable change, so the tab is
+    /// edited and ⌘Z goes back to the file. The file is saved in the encoding the edits were made in. `basedOn` is the
+    /// digest of the version the edits were made on: when the file is another version now, that version stays the
+    /// base, so the tab says the file changed and Save asks, as for any change on disk under edits (#93).
+    func restoreEdits(_ text: String, encoding: String.Encoding, hasByteOrderMark: Bool, basedOn digest: Data?,
+                      changedOnDisk: Bool) {
+        guard let controller = textController else { return }
+        self.encoding = encoding
+        self.hasByteOrderMark = hasByteOrderMark
+        guard controller.replaceText(with: text, actionName: "Restore Unsaved Edits") else { return }
+        textDidChange(to: controller.textView.string as NSString)
+        if changedOnDisk {
+            diskSnapshot = DiskSnapshot(digest: digest)
+            diskFlags = DiskSync.respond(to: diskChange(), isText: true, isDirty: isDirty, flags: diskFlags).flags
+        }
+    }
+
     // MARK: Changes on disk
 
     typealias DiskChange = DiskSync.Change
@@ -1005,6 +1055,14 @@ final class EditorBuffer: Identifiable {
         init(attributes: FileAttributes, digest: Data?) {
             modificationDate = attributes.modificationDate
             size = attributes.size
+            self.digest = digest
+        }
+
+        /// A version known by its bytes alone, as hot exit keeps it: no file on disk matches it by date and size, so
+        /// the file is compared by its bytes.
+        init(digest: Data?) {
+            modificationDate = nil
+            size = nil
             self.digest = digest
         }
 

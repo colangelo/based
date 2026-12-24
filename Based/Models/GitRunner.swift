@@ -634,7 +634,7 @@ nonisolated enum GitRunner {
     /// paused as meant, and the banner over the changes has the ways on. nil when the run failed for another reason,
     /// such as local changes the merge would overwrite or a hook that refused, which leave no conflicted file.
     static func conflictStop(_ op: GitOperation, after: GitStatus.Snapshot?, output: String) -> (title: String, text: String)? {
-        guard let after, let pending = after.pending, after.conflictCount > 0 else { return nil }
+        guard let after, let pending = after.pending, after.allConflicts > 0 else { return nil }
         let title: String
         switch op {
         case .merge(let name): title = "Merging “\(name)” stopped for conflicts."
@@ -642,10 +642,21 @@ nonisolated enum GitRunner {
         case .continuePending: title = "The \(pending.kind.command) stopped for conflicts."
         default: return nil
         }
-        let count = after.conflictCount
-        let files = count == 1 ? "1 file has conflicts. Fix it and stage it" : "\(count.formatted()) files have conflicts. Fix them and stage them"
-        let text = "\(files), then Continue, or Abort the \(pending.kind.command) to go back."
+        let text = "\(conflictsLeft(after)), then Continue, or Abort the \(pending.kind.command) to go back."
         return (title, output.isEmpty ? text : text + "\n\n" + output)
+    }
+
+    /// "2 files have conflicts, 1 outside this folder. Fix them and stage them": what is left to settle, for the
+    /// sheet above and the banner over the changes. Files outside the project folder are in no list here, so the
+    /// words say where they are (#135). For a snapshot with conflicts.
+    static func conflictsLeft(_ snapshot: GitStatus.Snapshot) -> String {
+        let count = snapshot.allConflicts, outside = snapshot.conflictsElsewhere
+        var words = count == 1 ? "1 file has conflicts" : "\(count.formatted()) files have conflicts"
+        if outside > 0 {
+            words += outside == count ? (count == 1 ? ", outside this folder" : ", all outside this folder")
+                : ", \(outside.formatted()) outside this folder"
+        }
+        return words + (count == 1 ? ". Fix it and stage it" : ". Fix them and stage them")
     }
 
     // MARK: Leaving a detached HEAD (D1)

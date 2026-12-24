@@ -435,10 +435,10 @@ final class GitModel {
 
     // MARK: Merge or rebase in progress
 
-    /// Whether a merge or rebase can go on: its conflicts are settled and staged.
+    /// Whether a merge or rebase can go on: its conflicts are settled and staged, outside the project folder too.
     var canContinuePending: Bool {
         guard let snapshot, isIdle, snapshot.pending != nil else { return false }
-        return snapshot.conflictCount == 0
+        return snapshot.allConflicts == 0
     }
 
     /// Finishes the merge, or takes the rebase to its next stop or its end.
@@ -493,9 +493,10 @@ final class GitModel {
     /// Not while a file is in conflict: committing everything would stage it as
     /// it is, markers and all, and git would take the conflict as settled. Nor in
     /// a paused rebase: Continue commits the step with its own message and author,
-    /// where a commit here would take the field's message instead (#100).
+    /// where a commit here would take the field's message instead (#100). A conflict outside the project folder
+    /// counts too: git refuses the commit until it is settled (#135).
     var canCommit: Bool {
-        guard let snapshot, isIdle, snapshot.conflictCount == 0, snapshot.pending?.kind != .rebase else { return false }
+        guard let snapshot, isIdle, snapshot.allConflicts == 0, snapshot.pending?.kind != .rebase else { return false }
         let hasChanges = !snapshot.staged.isEmpty || !snapshot.unstaged.isEmpty || snapshot.stagedElsewhere > 0
         return hasChanges && !commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }

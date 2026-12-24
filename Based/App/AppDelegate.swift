@@ -30,16 +30,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Quitting asks about unsaved files in each project window first, in a sheet,
-    /// so the answer comes back later.
+    /// so the answer comes back later. With hot exit (#97) their text is copied first, and only what could not be
+    /// copied is asked about.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        UnsavedChangesGuard.GuardView.prepareForQuitting()
         guard UnsavedChangesGuard.GuardView.needsConfirmation else {
-            OpenWindowsStore.shared.freeze()
+            willQuit()
             return .terminateNow
         }
         UnsavedChangesGuard.GuardView.confirmQuitting { proceed in
-            if proceed { OpenWindowsStore.shared.freeze() }
+            if proceed { self.willQuit() }
             NSApp.reply(toApplicationShouldTerminate: proceed)
         }
         return .terminateLater
+    }
+
+    private func willQuit() {
+        WorkspaceModel.isQuitting = true
+        OpenWindowsStore.shared.freeze()
+        UnsavedChangesGuard.GuardView.settleForQuitting()
     }
 }
