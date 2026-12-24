@@ -75,7 +75,7 @@ final class CLIBridge {
         }
     }
 
-    /// A tab closed (or its window): tells a `based --wait` that was waiting on it.
+    /// A tab closed (or its window), or the file could not be opened: tells a `based --wait` that was waiting on it.
     func tabClosed(_ url: URL) {
         guard let tokens = waiting.removeValue(forKey: CLIMessage.key(url)), let key else { return }
         let path = CLIMessage.key(url)
@@ -91,7 +91,8 @@ final class CLIBridge {
 
 /// `~/.local/bin/based` → this app's executable, which runs as the CLI under that name (see `BasedCLI`).
 /// Checked at every launch, so installs, updates and moves keep it right. Only an installed copy (in
-/// /Applications or ~/Applications) links itself, never a build or a test copy; a regular file there is left alone.
+/// /Applications or ~/Applications) links itself, never a build or a test copy. A regular file there is left alone,
+/// and so is a link to something other than a Based app, unless what it points to is gone (#101).
 enum CLIInstaller {
     static func ensureLink() {
         guard Bundle.main.bundleIdentifier == CLIMessage.bundleIdentifier,
@@ -102,15 +103,20 @@ enum CLIInstaller {
 
         let manager = FileManager.default
         let folder = URL(filePath: home).appending(path: ".local/bin", directoryHint: .isDirectory)
-        let link = folder.appending(path: "based")
+        let link = folder.appending(path: "based").path(percentEncoded: false)
         let target = executable.path(percentEncoded: false)
-        if let current = try? manager.destinationOfSymbolicLink(atPath: link.path(percentEncoded: false)) {
+        if let current = try? manager.destinationOfSymbolicLink(atPath: link) {
             guard current != target else { return }
-            try? manager.removeItem(at: link)
-        } else if manager.fileExists(atPath: link.path(percentEncoded: false)) {
+            let pointsAt = URL(filePath: current, relativeTo: folder).absoluteURL.path(percentEncoded: false)
+            guard pointsAt.hasSuffix(".app/Contents/MacOS/" + executable.lastPathComponent)
+                    || !manager.fileExists(atPath: pointsAt) else { return }
+        } else if manager.fileExists(atPath: link) {
             return
         }
         try? manager.createDirectory(at: folder, withIntermediateDirectories: true)
-        try? manager.createSymbolicLink(atPath: link.path(percentEncoded: false), withDestinationPath: target)
+        // Made beside it and renamed over it, so a failure leaves the old link, not none.
+        let temporary = folder.appending(path: ".based-\(UUID().uuidString)").path(percentEncoded: false)
+        guard symlink(target, temporary) == 0 else { return }
+        if rename(temporary, link) != 0 { unlink(temporary) }
     }
 }

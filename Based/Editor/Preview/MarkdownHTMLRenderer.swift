@@ -19,6 +19,9 @@ nonisolated struct MarkdownHTMLRenderer: MarkupWalker {
     private var diagrams: [String: SequenceDiagram] = [:]
 
     static func render(_ markdown: String) async -> String {
+        guard MarkdownNesting.depthBound(markdown) <= MarkdownNesting.limit else {
+            return "<p class=\"note\">This Markdown nests too deeply to preview.</p>\n"
+        }
         var renderer = MarkdownHTMLRenderer()
         let document: Document
         if let (frontmatter, body) = MarkdownFrontmatter.split(markdown) {

@@ -36,4 +36,26 @@ nonisolated enum TextFile {
         guard let data = text.data(using: encoding) else { return nil }
         return byteOrderMark ? utf8ByteOrderMark + data : data
     }
+
+    private static let quarantineName = "com.apple.quarantine"
+
+    /// Writes `data` to `url` atomically. The file keeps its download flag (`com.apple.quarantine`), or takes the one
+    /// of `source` (Save As): an atomic write puts a new file in the old one's place without its extended
+    /// attributes, and a downloaded page that lost the flag would open in the preview with its limits off (#102).
+    static func write(_ data: Data, to url: URL, quarantineFrom source: URL? = nil) throws {
+        let flag = quarantine(of: source ?? url)
+        try data.write(to: url, options: .atomic)
+        guard let flag else { return }
+        _ = flag.withUnsafeBytes { setxattr(url.path(percentEncoded: false), quarantineName, $0.baseAddress, flag.count, 0, 0) }
+    }
+
+    /// The file's download flag, `nil` when it has none.
+    static func quarantine(of url: URL) -> Data? {
+        let path = url.path(percentEncoded: false)
+        let size = getxattr(path, quarantineName, nil, 0, 0, 0)
+        guard size >= 0 else { return nil }
+        var flag = Data(count: size)
+        let read = flag.withUnsafeMutableBytes { getxattr(path, quarantineName, $0.baseAddress, size, 0, 0) }
+        return read >= 0 ? flag.prefix(read) : nil
+    }
 }

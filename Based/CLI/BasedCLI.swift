@@ -8,67 +8,36 @@ enum BasedCLI {
     }
 
     static func run(_ arguments: [String]) -> Int32 {
-        var wait = false
-        var yes = false
-        var targets: [String] = []
-        for argument in arguments {
-            switch argument {
-            case "-h", "--help", "help":
-                print(help)
-                return 0
-            case "-v", "--version":
-                print("based \(version)")
-                return 0
-            case "--skill":
-                print(skill)
-                return 0
-            case "-w", "--wait":
-                wait = true
-            case "-y", "--yes":
-                yes = true
-            default:
-                if argument.hasPrefix("-") {
-                    printError("unknown option \(argument) (see based --help)")
-                    return 64
-                }
-                targets.append(argument)
-            }
-        }
-        if targets == ["update"] {
+        let folder = URL(filePath: FileManager.default.currentDirectoryPath, directoryHint: .isDirectory)
+        switch CLIRequest(arguments, in: folder) {
+        case .help:
+            print(help)
+            return 0
+        case .version:
+            print("based \(version)")
+            return 0
+        case .skill:
+            print(skill)
+            return 0
+        case .usage(let message):
+            printError(message)
+            return 64
+        case .missing(let message):
+            printError(message)
+            return 66
+        case .update(let yes):
             let status = send(["command": "update", "yes": yes], bringToFront: !yes)
             if status == 0, yes {
                 print("Based is checking for an update; one it finds installs and Based relaunches. Then: based --version")
             }
             return status
+        case .open(let targets, let wait):
+            let paths = targets.map { CLIMessage.key($0.url) }
+            return send(
+                ["command": "open", "paths": paths, "lines": targets.map(\.line), "wait": wait, "newWindow": paths.isEmpty],
+                waitingOn: wait ? Set(paths) : [], bringToFront: true
+            )
         }
-        if yes {
-            printError("--yes goes with update only")
-            return 64
-        }
-
-        var paths: [String] = []
-        var lines: [Int] = []
-        for target in targets {
-            guard let (url, line) = resolve(target) else {
-                printError("no such file or folder: \(target)")
-                return 66
-            }
-            if wait, (try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
-                // A folder is a window, not a tab: nothing would ever tell --wait it was closed (#101).
-                printError("--wait works on files, not folders: \(target)")
-                return 64
-            }
-            paths.append(CLIMessage.key(url))
-            lines.append(line)
-        }
-        if wait, paths.isEmpty {
-            printError("--wait needs a file to wait on")
-            return 64
-        }
-        return send(
-            ["command": "open", "paths": paths, "lines": lines, "wait": wait, "newWindow": paths.isEmpty],
-            waitingOn: wait ? Set(paths) : [], bringToFront: true
-        )
     }
 
     // MARK: Talking to the app
@@ -110,8 +79,13 @@ enum BasedCLI {
         var message = request
         message["token"] = token
         message["signature"] = CLIMessage.signature(ofRequest: message, key: key)
-        center.postNotificationName(CLIMessage.request, object: nil, userInfo: message, deliverImmediately: true)
-        guard spin(until: { acknowledged }, timeout: 5) else {
+        // Sent again until it is taken: one that arrives just before the app listens is lost (#101). The app takes a
+        // token once, so a copy that also arrives does nothing.
+        let deadline = Date(timeIntervalSinceNow: 5)
+        repeat {
+            center.postNotificationName(CLIMessage.request, object: nil, userInfo: message, deliverImmediately: true)
+        } while !spin(until: { acknowledged }, timeout: 0.5) && Date() < deadline
+        guard acknowledged else {
             printError("Based did not answer")
             return 69
         }
@@ -144,17 +118,31 @@ enum BasedCLI {
         !NSRunningApplication.runningApplications(withBundleIdentifier: CLIMessage.bundleIdentifier).isEmpty
     }
 
-    /// Starts this app's own bundle if Based isn't running, and waits until it listens.
+    /// Starts this app's own bundle if Based isn't running, and waits until it listens: also when it is running but
+    /// was started a moment ago, by Finder or another `based` (#101).
     private static func ensureRunning() -> Bool {
-        if isRunning { return true }
         var ready = false
         let center = DistributedNotificationCenter.default()
         let observer = center.addObserver(forName: CLIMessage.ready, object: nil, queue: nil) { _ in ready = true }
         defer { center.removeObserver(observer) }
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = true
-        NSWorkspace.shared.openApplication(at: appURL, configuration: configuration) { _, _ in }
-        return spin(until: { ready }, timeout: 15)
+        if !isRunning {
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = true
+            NSWorkspace.shared.openApplication(at: appURL, configuration: configuration) { _, _ in }
+        }
+        return spin(until: { ready || isListening }, timeout: 15)
+    }
+
+    /// A Based that has finished launching and, when the key's date can be read, written its key since it started.
+    /// Until then the key on disk is the last launch's, which this one would refuse requests under.
+    private static var isListening: Bool {
+        let written = (try? FileManager.default.attributesOfItem(atPath: CLIMessage.keyURL.path(percentEncoded: false)))?[
+            .modificationDate] as? Date
+        return NSRunningApplication.runningApplications(withBundleIdentifier: CLIMessage.bundleIdentifier).contains {
+            guard $0.isFinishedLaunching else { return false }
+            guard let written, let launched = $0.launchDate else { return true }
+            return written >= launched
+        }
     }
 
     /// Runs the run loop (where the notifications arrive) until `condition` holds or `timeout` passes.
@@ -164,26 +152,6 @@ enum BasedCLI {
             RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05))
         }
         return condition()
-    }
-
-    // MARK: Arguments
-
-    /// A path, or `path:line` / `path:line:column` when the whole is not a path itself.
-    private static func resolve(_ target: String) -> (URL, Int)? {
-        let cwd = URL(filePath: FileManager.default.currentDirectoryPath, directoryHint: .isDirectory)
-        func existing(_ path: String) -> URL? {
-            let url = URL(filePath: NSString(string: path).expandingTildeInPath, relativeTo: cwd).absoluteURL
-            return FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) ? url : nil
-        }
-        if let url = existing(target) { return (url, 0) }
-        let parts = target.split(separator: ":", omittingEmptySubsequences: false)
-        for count in [3, 2] where parts.count >= count {
-            let numbers = parts.suffix(count - 1)
-            guard numbers.allSatisfy({ Int($0) != nil }) else { continue }
-            let path = parts.dropLast(count - 1).joined(separator: ":")
-            if let url = existing(path), let line = Int(numbers.first!) { return (url, line) }
-        }
-        return nil
     }
 
     // MARK: Text
@@ -212,7 +180,7 @@ enum BasedCLI {
 
         USAGE
           based
-          based [--wait] <path>[:line[:column]] ...
+          based [--wait] [--] <path>[:line[:column]] ...
           based update [--yes]
           based --version | --help | --skill
 
@@ -220,14 +188,19 @@ enum BasedCLI {
           (no arguments)  A new empty window: one untitled tab, no folder, sidebar hidden. Saving the file turns it
                           into a project window of the folder it was saved in.
           <path>          A folder opens as a project window; a file opens as a tab (in the open project that
-                          contains it, else in a window for its project or folder). path:line goes to that line
-                          (a :column is read but not used).
+                          contains it, else in a window for its project or folder). Markdown and HTML that no open
+                          project contains open in a reader window: the page, no sidebar, no terminal. path:line
+                          goes to that line, in the text (a :column is read but not used).
           -w, --wait      Return only when the files are closed in Based, so `based --wait` works as $EDITOR.
+          --              What follows is paths only, even when it starts with - (based -- -notes.md).
           update          Check for a Based update now (Based shows it with its Install button).
           update --yes    Check now and install a found update without a click; Based relaunches (-y too).
           -v, --version   Print the version and build of the installed Based.
           --skill         Print a skill (Markdown) that tells an AI agent how to use based.
           -h, --help      Print this help.
+
+        help and update are commands only alone: a file of either name is ./help or -- help. A file named twice
+        opens once, at the last line given.
 
         Based starts if it isn't running. The link ~/.local/bin/based is kept by Based itself at every launch.
         """
@@ -251,7 +224,7 @@ enum BasedCLI {
         |---|---|
         | New empty window | `based` (one untitled tab, no folder; the first save makes it a project window) |
         | Open a project (folder) | `based ~/path/to/repo` or `based .` |
-        | Open a file as a tab | `based README.md` |
+        | Open a file as a tab | `based README.md` (Markdown or HTML outside any open project: a reader window) |
         | Open a file at a line | `based Sources/App.swift:120` (`:line:column` is accepted, but the column is not used) |
         | Several at once | `based a.swift b.swift docs/` |
         | Wait until the user closes it | `based --wait notes.md` (exits when the tab or window closes) |

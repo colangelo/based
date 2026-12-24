@@ -50,7 +50,9 @@ struct Keybind: Codable, Hashable {
         if self.modifiers.contains(.shift) { mods += "⇧" }
         if self.modifiers.contains(.command) { mods += "⌘" }
 
-        let keyName = SpecialKey.byCharacterMap[self.key.first!]?.title ?? self.key.uppercased()
+        // A letter whose capital is two ("ß" is "SS") stays as it is: the name is of one key.
+        let capital = self.key.uppercased()
+        let keyName = SpecialKey.byCharacterMap[self.key.first!]?.title ?? (capital.count == 1 ? capital : self.key)
         return mods + keyName
     }
     
@@ -287,9 +289,15 @@ extension Keybind {
             default: return nil
             }
         }
-        let special = SpecialKey.allCases.first { $0.rawValue == key || (key == "return" && $0 == .return) }
+        let special = SpecialKey(rawValue: key) ?? Self.fileKeyNames[key]
         self.init(binding: KeybindFile.Binding(id: "", title: "", key: special?.rawValue ?? key, mods: modifiers))
     }
+
+    /// Names the settings file also takes for the special keys, besides the presets' own ("esc", "⏎", "↑").
+    private static let fileKeyNames: [String: SpecialKey] = [
+        "escape": .escape, "return": .return, "enter": .return,
+        "up": .upArrow, "down": .downArrow, "left": .leftArrow, "right": .rightArrow,
+    ]
 }
 
 // MARK: SpecialKey

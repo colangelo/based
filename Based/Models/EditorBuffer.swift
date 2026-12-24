@@ -546,7 +546,7 @@ final class EditorBuffer: Identifiable {
         guard let data = encoded(controller.textView.string) else {
             throw CocoaError(.fileWriteInapplicableStringEncoding, userInfo: [NSURLErrorKey: destination])
         }
-        try data.write(to: destination.resolvingSymlinksInPath(), options: .atomic)
+        try TextFile.write(data, to: destination.resolvingSymlinksInPath(), quarantineFrom: url)
     }
 
     // MARK: Preview
@@ -633,7 +633,7 @@ final class EditorBuffer: Identifiable {
     }
 
     private static func isQuarantined(_ url: URL) -> Bool {
-        getxattr(url.path(percentEncoded: false), "com.apple.quarantine", nil, 0, 0, 0) >= 0
+        TextFile.quarantine(of: url) != nil
     }
 
     /// Its window's reading choices, for the Markdown preview (#124).
@@ -852,7 +852,7 @@ final class EditorBuffer: Identifiable {
         }
         // Through a symlink to its target: an atomic write to the link itself would
         // swap it for a regular file and leave the real file unchanged.
-        try data.write(to: url.resolvingSymlinksInPath(), options: .atomic)
+        try TextFile.write(data, to: url.resolvingSymlinksInPath())
         diskSnapshot = Self.attributes(of: url).map { DiskSnapshot(attributes: $0, digest: Self.digest(of: data)) }
         savedText = NSString(string: controller.textView.string)
         isDirty = false

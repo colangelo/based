@@ -97,6 +97,7 @@ struct WorkspaceWindow: View {
             ExternalOpener.shared.workspaceDidOpen(workspace, projectID: projectID)
         } catch {
             errorMessage = error.localizedDescription
+            ExternalOpener.shared.workspaceDidFail(projectID: projectID)
         }
     }
 }

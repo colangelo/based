@@ -134,11 +134,12 @@ Needs macOS 26 or later.
   program is running in it.
 - **Picks up where you left off.** Projects reopen their tabs, and recent projects
   are on the welcome window.
-- **A reader for Markdown and HTML.** A `.md` or `.html` file opened from Finder or
-  `open` gets a reader window: the rendered page, no sidebar, no terminal; files from
+- **A reader for Markdown and HTML.** A `.md` or `.html` file no open project contains, opened from Finder,
+  `open` or `based`, gets a reader window: the rendered page, no sidebar, no terminal; files from
   the same repository (outside one, the same folder) share it as tabs. Files from
-  outside start with scripts and remote content blocked; the shield menu in the title
-  bar allows them per file.
+  outside, and the files their links open, start with scripts and remote content
+  blocked; the shield menu in the title bar, or View › Run Scripts in Preview and
+  View › Load Remote Content in Preview, allows them per file.
 - **Works with Finder.** Use Open With, drop files on the Dock icon, or run
   `open -a Based <path>`. Drag a file or folder out of the sidebar, or the project's
   folder icon from beside its name, to hand it to Terminal, Finder or another app.
@@ -146,11 +147,15 @@ Needs macOS 26 or later.
 ## Keyboard shortcuts
 
 These are the defaults. Settings › Keybinds switches to the VS Code or Xcode preset, or records your own keys for
-any command, warns when one would clash with another command, and works on any keyboard layout; menus, tooltips and
-the command palette (⇧⌘P) show your current keys.
+any command; it refuses a key another command already has, marks one that only clashes on your current keyboard layout
+or that no key there types, and works on any layout. Menus, tooltips and the command palette (⇧⌘P) show your current
+keys. The first three rows are the same in every preset and can't be changed.
 
 | Shortcut | Action |
 |---|---|
+| ⌘N / ⌘O / ⌘S / ⌘W / ⌘, | New file, open, save, close the tab, Settings |
+| ⇧⌘S / ⌥⌘S / ⇧⌘W | Save as, save all, close the window |
+| ⌘] / ⌘[ | Indent or outdent the selected lines |
 | ⇧⌘N | New window: an empty editor, no folder, until the first save |
 | ⇧⌘1 | The Welcome window |
 | ⌥⌘N | New folder in the file tree |
@@ -193,6 +198,23 @@ the command palette (⇧⌘P) show your current keys.
 | ⌥⌘I | Invisible characters |
 | ⌘+ / ⌘− / ⌘0 | Increase, decrease or reset the font size |
 | ⌥⌘T | Next appearance: System, Light, Dark |
+
+## Command line
+
+Based in `/Applications` or `~/Applications` keeps a `based` command at `~/.local/bin/based` (put that folder on
+your `PATH`). It starts Based if it isn't running.
+
+| Command | What it does |
+|---|---|
+| `based` | A new window with one empty tab and no folder |
+| `based <folder>` | Open the folder as a project window |
+| `based <file>` | Open the file as a tab: in the open project that contains it, else in a window for its project or folder; Markdown and HTML outside any open project open in a reader window |
+| `based <file>:<line>` | Open the file at that line (a `:column` after it is accepted, not used) |
+| `based --wait <file>` | Return when the file's tab is closed, so `GIT_EDITOR="based --wait"` works |
+| `based -- <path>` | Everything after `--` is a path, even `-notes.md` or `help` |
+| `based --version`, `--help`, `--skill` | The version, the help, a guide for AI agents |
+
+Exit codes: 0 done, 64 bad arguments, 66 a path does not exist, 69 Based could not be started or did not answer.
 
 ## Installing
 

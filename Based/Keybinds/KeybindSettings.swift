@@ -76,7 +76,7 @@ final class KeybindSettings {
         self.overrides = stored.compactMapValues(\.keybind).filter {
             ConfigKeyCommand(rawValue: $0.key) != nil
         }
-        dropOverridesThatNoLongerFit()
+        if !dropOverridesThatNoLongerFit().isEmpty { save() }
     }
     
     deinit {
@@ -100,15 +100,19 @@ final class KeybindSettings {
     /// Only clashes on any layout count here (the keybinds as written). One that only
     /// the current layout has, such as ⇧⌘7 beside ⌘/ on a German layout, may be a
     /// keybind recorded on another layout: Settings shows it instead of dropping it.
-    private func dropOverridesThatNoLongerFit() {
-        var dropped = false
-        while let command = ConfigKeyCommand.allCases.first(where: { command in
-            self.overrides[command.id].map { problem(with: $0, for: command, onAnyLayout: true) != nil } ?? false
-        }) {
-            self.overrides.removeValue(forKey: command.id)
-            dropped = true
+    ///
+    /// Returns each command whose keybind it dropped, and why; the caller saves.
+    private func dropOverridesThatNoLongerFit() -> [(command: ConfigKeyCommand, problem: Error)] {
+        var dropped: [(command: ConfigKeyCommand, problem: Error)] = []
+        while let next = ConfigKeyCommand.allCases.lazy.compactMap({ command in
+            self.overrides[command.id]
+                .flatMap { self.problem(with: $0, for: command, onAnyLayout: true) }
+                .map { (command: command, problem: $0) }
+        }).first {
+            self.overrides.removeValue(forKey: next.command.id)
+            dropped.append(next)
         }
-        if dropped { save() }
+        return dropped
     }
 
     // Every preset binds every command to a valid keybind: KeybindFile's validation
@@ -163,14 +167,24 @@ final class KeybindSettings {
         isSameKeystroke(pressed, keybind(for: command))
     }
     
-    /// The command that `command`'s keybind is also the keystroke of on the current
-    /// keyboard layout, if any: one recorded on another layout can clash here. Clashes
-    /// between two of the preset's own keybinds aren't reported; see `setKeybind`.
-    func layoutClash(for command: ConfigKeyCommand) -> String? {
+    /// What is wrong with `command`'s keybind on the current keyboard layout, if anything.
+    /// A keybind recorded on another layout can name a character no key here types (⌘ß
+    /// on a U.S. layout), or be the keystroke of another command here. Clashes between
+    /// two of the preset's own keybinds aren't reported; see `setKeybind`.
+    func layoutProblem(for command: ConfigKeyCommand) -> String? {
         _ = layoutVersion // Looked at again when the user switches layouts.
+        let bound = keybind(for: command)
         let isCustom = !isDefaultKeybind(for: command)
-        return clashes(with: keybind(for: command), excluding: command)
-            .first { isCustom || $0.isCustom }?.title
+        let character = bound.key.first!
+        // A layout that types not even "a" couldn't be read, and says nothing about the key.
+        if isCustom, Keybind.SpecialKey.byCharacterMap[character] == nil,
+           layout.key(typing: "a", withCommand: false) != nil,
+           layout.key(typing: character, withCommand: bound.modifiers.contains(.command)) == nil {
+            return "No key types “\(bound.key)” on this keyboard layout"
+        }
+        return clashes(with: bound, excluding: command)
+            .first { isCustom || $0.isCustom }
+            .map { "Same keystroke as \($0.title) on this keyboard layout" }
     }
     
     /// Whether any command, system ones included, runs on `keybind`.
@@ -237,31 +251,37 @@ final class KeybindSettings {
     func applyFromFile(presetId: KeybindFile.ID) {
         guard presetId != activePresetId, presets.contains(where: { $0.id == presetId }) else { return }
         activePresetId = presetId
-        dropOverridesThatNoLongerFit()
+        _ = dropOverridesThatNoLongerFit()
         save()
     }
 
-    /// The custom keybinds from the settings file, all of them at once. False, and nothing changed, when
-    /// one names no command, isn't a keybind, or clashes with another command.
-    func applyFromFile(custom strings: [String: String]) -> Bool {
+    /// The custom keybinds from the settings file. A line that names no command, isn't a keybind, or takes a key
+    /// another command has is left out, so its command keeps the preset's key, and the rest apply. Returns why
+    /// each line was left out, by its id.
+    func applyFromFile(custom strings: [String: String]) -> [String: String] {
+        var refused: [String: String] = [:]
         var parsed: KeybindOverrideMap = [:]
         for (id, text) in strings {
-            guard let command = ConfigKeyCommand(rawValue: id), let keybind = Keybind(fileString: text) else { return false }
+            guard let command = ConfigKeyCommand(rawValue: id) else {
+                refused[id] = "no command has this id"
+                continue
+            }
+            guard let keybind = Keybind(fileString: text) else {
+                refused[id] = "“\(text)” isn’t a keybind"
+                continue
+            }
             // Writing the preset's own key is the same as leaving it out.
             if keybind != presetBinding(for: command).asKeybind()! { parsed[command.id] = keybind }
         }
-        guard parsed != overrides else { return true }
         let previous = overrides
         overrides = parsed
-        let clash = ConfigKeyCommand.allCases.contains { command in
-            overrides[command.id].map { problem(with: $0, for: command, onAnyLayout: true) != nil } ?? false
+        for (command, problem) in dropOverridesThatNoLongerFit() {
+            // The file's problems are joined into one sentence.
+            let sentence = problem.localizedDescription
+            refused[command.id] = sentence.hasSuffix(".") ? String(sentence.dropLast()) : sentence
         }
-        if clash {
-            overrides = previous
-            return false
-        }
-        save()
-        return true
+        if overrides != previous { save() }
+        return refused
     }
 
     // MARK: Private

@@ -324,6 +324,10 @@ private struct FontsAndColorsSettingsPane: View {
                     ForEach(EditorSettings.monospacedFamilies, id: \.self) { family in
                         Text(family).tag(family)
                     }
+                    // Set in settings.toml on a Mac that has it.
+                    if let family = settings.fontFamily, !EditorSettings.monospacedFamilies.contains(family) {
+                        Text("\(family) (not installed)").tag(family)
+                    }
                 }
                 .settingsRow("fonts.font")
                 Picker("Weight", selection: fontFace) {
@@ -331,6 +335,10 @@ private struct FontsAndColorsSettingsPane: View {
                     Divider()
                     ForEach(EditorSettings.fontFaces(of: settings.fontFamily), id: \.id) { face in
                         Text(face.name).tag(face.id)
+                    }
+                    if let face = settings.fontFace,
+                       !EditorSettings.fontFaces(of: settings.fontFamily).contains(where: { $0.id == face }) {
+                        Text("\(face) (not installed)").tag(face)
                     }
                 }
                 .settingsRow("fonts.weight")
@@ -486,7 +494,7 @@ private struct SettingsFileSection: View {
                     .textSelection(.enabled)
             }
         } footer: {
-            Text("Every setting is also in ~/.config/based/settings.toml: edit it there and it applies at once.")
+            Text("Every setting but Updates is also in ~/.config/based/settings.toml: edit it there and it applies at once.")
                 .foregroundStyle(.secondary)
         }
     }

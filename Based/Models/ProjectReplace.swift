@@ -198,7 +198,7 @@ nonisolated enum ProjectReplace {
               let changed = TextFile.encode(request.applied(to: text as NSString, at: ranges), as: encoding,
                                             byteOrderMark: byteOrderMark)
         else { throw WriteError.encoding }
-        try changed.write(to: target, options: .atomic)
+        try TextFile.write(changed, to: target)
         return ranges.count
     }
 }

@@ -1,11 +1,11 @@
 import AppKit
 import Observation
 
-/// Every setting in one file, `~/.config/based/settings.toml`: a `[section]` per part of Based and a
-/// commented line per option. Settings writes it whenever a setting changes there (or by a key such as
-/// ⌘+), and an edit to the file made elsewhere (in Based, another editor, a dotfiles tool) applies at
-/// once. A key left out means its default. Window sizes, recent projects and open tabs are state, not
-/// settings, and stay out of it.
+/// Every setting but Updates (Sparkle keeps those) in one file, `~/.config/based/settings.toml`: a `[section]` per
+/// part of Based and a commented line per option. Settings writes it whenever a setting changes there (or by a key
+/// such as ⌘+), and an edit to the file made elsewhere (in Based, another editor, a dotfiles tool) applies at once. A
+/// key left out means its default. Window sizes, recent projects and open tabs are state, not settings, and stay out
+/// of it.
 ///
 /// While the file doesn't read as TOML, the settings stay as they were, Settings › General names the problem, and
 /// nothing overwrites the file until it reads again. A key that isn't a setting, or a value of the wrong kind, is
@@ -97,7 +97,7 @@ final class SettingsFile {
         for entry in Self.entries {
             // Left out: the default, as for a setting never changed.
             let value = values[entry.key] ?? entry.defaultValue
-            if !entry.apply(value) { problems.append("“\(entry.key)”: \(Self.describe(value)) isn’t a valid value") }
+            problems += entry.apply(value)
         }
         isApplying = false
         // Unknown keys and bad values are reported, but the rest applies and the file stays as written.
@@ -181,10 +181,29 @@ final class SettingsFile {
         let help: String
         let defaultValue: Any
         /// What to write, commented out, while the value is unset (TOML has no null).
-        var example = "\"\""
+        let example: String
         let current: () -> Any
-        /// Sets the value; false when it isn't one the setting takes.
-        let apply: (Any) -> Bool
+        /// Sets what it can of the value, and names what it couldn't.
+        let apply: (Any) -> [String]
+
+        /// A setting that can take part of a value: one bad line of a table leaves the rest.
+        init(key: String, help: String, defaultValue: Any, example: String = "\"\"", current: @escaping () -> Any,
+             apply: @escaping (Any) -> [String]) {
+            self.key = key
+            self.help = help
+            self.defaultValue = defaultValue
+            self.example = example
+            self.current = current
+            self.apply = apply
+        }
+
+        /// A setting that takes the value whole or not at all: `apply` is false when it isn't one the setting takes.
+        init(key: String, help: String, defaultValue: Any, example: String = "\"\"", current: @escaping () -> Any,
+             apply: @escaping (Any) -> Bool) {
+            self.init(key: key, help: help, defaultValue: defaultValue, example: example, current: current) { value in
+                apply(value) ? [] : ["“\(key)”: \(SettingsFile.describe(value)) isn’t a valid value"]
+            }
+        }
     }
 
     private static var settings: EditorSettings { .shared }
@@ -193,6 +212,11 @@ final class SettingsFile {
     private static func orNull(_ value: String?) -> Any {
         if let value { return value }
         return NSNull()
+    }
+
+    /// Whether this Mac has a font family of that name, monospaced or not.
+    private static func isInstalled(_ family: String) -> Bool {
+        NSFontManager.shared.availableMembers(ofFontFamily: family) != nil
     }
 
     /// 18 and 18.0 alike.
@@ -259,16 +283,23 @@ final class SettingsFile {
     private static let entries: [Entry] = [
         Entry(key: "editor.fontFamily", help: "A monospaced font family; left out for the system's (SF Mono).",
               defaultValue: NSNull(), example: "\"IosevkaTerm Nerd Font Mono\"", current: { orNull(settings.fontFamily) }) { value in
-            if value is NSNull { settings.fontFamily = nil; return true }
-            guard let family = value as? String, EditorSettings.monospacedFamilies.contains(family) else { return false }
+            if value is NSNull { settings.fontFamily = nil; return [] }
+            guard let family = value as? String,
+                  EditorSettings.monospacedFamilies.contains(family) || !isInstalled(family) else {
+                return ["“editor.fontFamily”: \(describe(value)) isn’t a valid value"]
+            }
+            // A family this Mac lacks, from a file shared with another Mac, is kept: refused, the next rewrite would
+            // take it from the other Mac too. The editor uses SF Mono meanwhile.
             settings.fontFamily = family
-            return true
+            return isInstalled(family) ? [] : ["“editor.fontFamily”: “\(family)” isn’t installed on this Mac, so the editor uses SF Mono"]
         },
         Entry(key: "editor.fontFace", help: "The family's face (weight) by PostScript name, e.g. \"IosevkaTermNFM-Thin\"; left out for its regular face. For SF Mono: \"system:Light\", \"system:Medium\"…",
               defaultValue: NSNull(), example: "\"IosevkaTermNFM-Light\"", current: { orNull(settings.fontFace) }) { value in
             if value is NSNull { settings.fontFace = nil; return true }
+            // The face of a family this Mac lacks can't be checked, and is kept with the family.
+            let familyIsMissing = settings.fontFamily.map { !isInstalled($0) } ?? false
             guard let face = value as? String,
-                  EditorSettings.fontFaces(of: settings.fontFamily).contains(where: { $0.id == face }) else { return false }
+                  familyIsMissing || EditorSettings.fontFaces(of: settings.fontFamily).contains(where: { $0.id == face }) else { return false }
             settings.fontFace = face
             return true
         },
@@ -367,7 +398,8 @@ final class SettingsFile {
         Entry(key: "sidebar.fontSize", help: "Points, 9 to 20.", defaultValue: Double(EditorSettings.defaultSidebarFontSize),
               current: { Double(settings.sidebarFontSize) }) { value in
             guard let size = SettingsFile.number(value), EditorSettings.sidebarFontSizeRange.contains(CGFloat(size)) else { return false }
-            settings.sidebarFontSize = CGFloat(size)
+            // Whole points, as Settings' stepper and a relaunch give it.
+            settings.sidebarFontSize = CGFloat(size).rounded()
             return true
         },
         bool("sidebar.pinParentFolders", "Keep parent folders in view while scrolling the file tree.", true, \.pinsParentFolders),
@@ -386,15 +418,22 @@ final class SettingsFile {
             KeybindSettings.shared.applyFromFile(presetId: id)
             return true
         },
-        Entry(key: "keybinds.custom", help: "Keys of your own on top of the preset, by command id (the ids are in Settings › Keybinds and in the\npresets): welcome_window = \"ctrl+cmd+1\". Modifiers: cmd, opt, ctrl, shift.",
+        Entry(key: "keybinds.custom", help: "Keys of your own on top of the preset, by command id (the ids are in Settings › Keybinds and in the\npresets): welcome_window = \"ctrl+cmd+1\". Modifiers: cmd, opt, ctrl, shift. Keys: a letter, digit or punctuation,\nspace, tab, esc, return, up, down, left or right. A line that can't apply is named in Settings › General; the rest apply.",
               defaultValue: [String: Any](), current: { KeybindSettings.shared.customKeybindStrings }) { value in
-            guard let object = value as? [String: Any] else { return false }
+            guard let object = value as? [String: Any] else { return ["“keybinds.custom”: \(describe(value)) isn’t a table"] }
             var strings: [String: String] = [:]
+            var problems: [String] = []
             for (id, keys) in object {
-                guard let keys = keys as? String else { return false }
-                strings[id] = keys
+                if let keys = keys as? String {
+                    strings[id] = keys
+                } else {
+                    problems.append("“keybinds.custom.\(id)”: \(describe(keys)) isn’t a keybind")
+                }
             }
-            return KeybindSettings.shared.applyFromFile(custom: strings)
+            for (id, why) in KeybindSettings.shared.applyFromFile(custom: strings) {
+                problems.append("“keybinds.custom.\(id)”: \(why)")
+            }
+            return problems.sorted()
         },
     ]
 }

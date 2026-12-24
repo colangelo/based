@@ -63,11 +63,11 @@ struct KeybindSettingsPane: View {
                             .buttonStyle(.bordered)
                             .settingsFocus(SettingsSearchIndex.configPrefix + command.id)
                             
-                            if let clash = keybinds.layoutClash(for: command) {
+                            if let problem = keybinds.layoutProblem(for: command) {
                                 Image(systemName: "exclamationmark.triangle.fill")
                                     .foregroundStyle(.orange)
-                                    .help("Same keystroke as \(clash) on this keyboard layout")
-                                    .accessibilityLabel("Same keystroke as \(clash) on this keyboard layout")
+                                    .help(problem)
+                                    .accessibilityLabel(problem)
                             }
                             
                             if !keybinds.isDefaultKeybind(for: command) {
@@ -217,7 +217,10 @@ private struct KeybindRecorderView: View {
             return nil
         }
         guard let keybind = Keybind(event: event) else {
-            errorMessage = "Keybind must contain ⌘, ⌥ or ⌃, and a valid key."
+            errorMessage = flags.isDisjoint(with: [.command, .option, .control])
+                ? "A keybind needs ⌘, ⌥ or ⌃."
+                // The function keys, Home, End, Page Up and Down and Forward Delete.
+                : "Based can bind a letter, a digit, punctuation, space, tab, esc, return or an arrow, not this key."
             return nil
         }
 

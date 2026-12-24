@@ -127,7 +127,8 @@ enum ConfigKeyCommand: String, KeyCommand {
 // MARK: SystemKeyCommand
 
 /// A shortcut that doesn't come from `AppCommands`, so it can't change: a menu item
-/// from macOS or from SwiftUI's `TextEditingCommands`, or a key a view handles itself.
+/// from macOS or from SwiftUI's `TextEditingCommands`, a key a view handles itself, or
+/// one macOS takes before any app sees it.
 /// Listed so a keybind can't take its shortcut. The Window menu's tiling items, bound
 /// only with the Globe key, are left out: the recorder can't record that key.
 enum SystemKeyCommand: String, CaseIterable, Identifiable {
@@ -182,6 +183,21 @@ enum SystemKeyCommand: String, CaseIterable, Identifiable {
     case treeRevealInFinder
     case treeCopyPath
     case treeCopyRelativePath
+    // macOS's own keys, on by default: a keybind on one would never run.
+    case switchApps
+    case switchAppsBack
+    case nextWindow
+    case spotlight
+    case finderSearch
+    case inputSource
+    case missionControl
+    case appWindows
+    case spaceLeft
+    case spaceRight
+    case screenshot
+    case screenshotArea
+    case screenshotTools
+    case lookUp
     
     var title: String {
         switch self {
@@ -224,6 +240,20 @@ enum SystemKeyCommand: String, CaseIterable, Identifiable {
         case .treeRevealInFinder: "Reveal in Finder (in the file tree)"
         case .treeCopyPath: "Copy Path (in the file tree), Match Case (in find)"
         case .treeCopyRelativePath: "Copy Relative Path (in the file tree)"
+        case .switchApps: "Switch apps (macOS)"
+        case .switchAppsBack: "Switch apps backwards (macOS)"
+        case .nextWindow: "Next window of the app (macOS)"
+        case .spotlight: "Spotlight (macOS)"
+        case .finderSearch: "Search in Finder (macOS)"
+        case .inputSource: "Previous input source (macOS)"
+        case .missionControl: "Mission Control (macOS)"
+        case .appWindows: "Application windows (macOS)"
+        case .spaceLeft: "Move a space left (macOS)"
+        case .spaceRight: "Move a space right (macOS)"
+        case .screenshot: "Screenshot (macOS)"
+        case .screenshotArea: "Screenshot of an area (macOS)"
+        case .screenshotTools: "Screenshot and recording options (macOS)"
+        case .lookUp: "Look Up (macOS)"
         }
     }
     
@@ -266,6 +296,20 @@ enum SystemKeyCommand: String, CaseIterable, Identifiable {
         case .treeRevealInFinder: .init(key: "r", modifiers: .command)!
         case .treeCopyPath: .init(key: "c", modifiers: [.option, .command])!
         case .treeCopyRelativePath: .init(key: "c", modifiers: [.option, .shift, .command])!
+        case .switchApps: .init(key: .tab, modifiers: .command)!
+        case .switchAppsBack: .init(key: .tab, modifiers: [.shift, .command])!
+        case .nextWindow: .init(key: "`", modifiers: .command)!
+        case .spotlight: .init(key: .space, modifiers: .command)!
+        case .finderSearch: .init(key: .space, modifiers: [.option, .command])!
+        case .inputSource: .init(key: .space, modifiers: .control)!
+        case .missionControl: .init(key: .upArrow, modifiers: .control)!
+        case .appWindows: .init(key: .downArrow, modifiers: .control)!
+        case .spaceLeft: .init(key: .leftArrow, modifiers: .control)!
+        case .spaceRight: .init(key: .rightArrow, modifiers: .control)!
+        case .screenshot: .init(key: "3", modifiers: [.shift, .command])!
+        case .screenshotArea: .init(key: "4", modifiers: [.shift, .command])!
+        case .screenshotTools: .init(key: "5", modifiers: [.shift, .command])!
+        case .lookUp: .init(key: "d", modifiers: [.control, .command])!
         }
     }
 }

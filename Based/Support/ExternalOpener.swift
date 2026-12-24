@@ -94,6 +94,11 @@ final class ExternalOpener {
         workspaces.compactMap(\.workspace).filter { !$0.isScratch }
     }
 
+    /// A project window that couldn't load its folder: the files waiting for it never open.
+    func workspaceDidFail(projectID: RecentProject.ID) {
+        didNotOpen(pendingFiles.removeValue(forKey: projectID) ?? [])
+    }
+
     func workspaceDidClose(_ workspace: WorkspaceModel) {
         workspaces.removeAll { $0.workspace == nil || $0.workspace === workspace }
         OpenWindowsStore.shared.remove(workspace)
@@ -132,7 +137,7 @@ final class ExternalOpener {
 
     /// A reader window that couldn't load its file (moved or deleted).
     func readerDidFail(file: URL) {
-        pendingReaderFiles[Self.readerKey(for: file)] = nil
+        didNotOpen([file] + (pendingReaderFiles.removeValue(forKey: Self.readerKey(for: file)) ?? []))
     }
 
     /// Markdown, and HTML pages, which the preview shows as a browser would.
@@ -157,10 +162,9 @@ final class ExternalOpener {
     }
 
     /// A tab in the reader, showing the preview, and the file shown in the tree
-    /// (which the sidebar shows when it's brought out).
+    /// (which the sidebar shows when it's brought out). Not the preview when a line was asked for: it would hide it.
     private func openInReader(_ url: URL, _ workspace: WorkspaceModel) {
-        open(url, in: workspace)
-        workspace.activeBuffer?.setShowingPreview(true)
+        if !open(url, in: workspace) { workspace.activeBuffer?.setShowingPreview(true) }
     }
 
     // MARK: Opening
@@ -195,13 +199,11 @@ final class ExternalOpener {
         }
         let isReadable = Self.opensInReader(url)
         if let workspace = openWorkspace(containing: url) {
-            // `open(_:in:)` takes the line off the list.
-            let wantsLine = pendingLines[CLIMessage.key(url)] != nil
-            open(url, in: workspace)
+            let wentToLine = open(url, in: workspace)
             // Markdown and HTML from outside are opened to be read, so they show as
             // a preview, but the project window keeps its own sidebar and terminal.
             // Not when a line was asked for: the preview would hide it (#101).
-            if isReadable, !wantsLine { workspace.activeBuffer?.setShowingPreview(true) }
+            if isReadable, !wentToLine { workspace.activeBuffer?.setShowingPreview(true) }
             workspace.window?.makeKeyAndOrderFront(nil)
             return
         }
@@ -226,7 +228,16 @@ final class ExternalOpener {
             pendingFiles[project.id, default: []].append(url)
             openWindow(id: WindowID.workspace, value: project.id)
         } catch {
+            didNotOpen([url])
             NSAlert(error: error).runModal()
+        }
+    }
+
+    /// Files that will never get a tab: their line is dropped, and a `based --wait` on one returns (#101).
+    private func didNotOpen(_ urls: [URL]) {
+        for url in urls {
+            pendingLines[CLIMessage.key(url)] = nil
+            CLIBridge.shared.tabClosed(url)
         }
     }
 
@@ -234,8 +245,10 @@ final class ExternalOpener {
     /// files (e.g. `/tmp` vs `/private/tmp`) so it matches the tree's rows and other
     /// tabs. The name stays the one it was opened by: a `README.md` that is a symlink
     /// to a page is shown as Markdown, not run as HTML. Being from outside, its
-    /// preview gets no scripts, web or files beyond its folder until allowed.
-    private func open(_ url: URL, in workspace: WorkspaceModel, fromOutside: Bool = true) {
+    /// preview gets no scripts, web or files beyond its folder until allowed. `true` if it went to a line
+    /// (`based file:line`).
+    @discardableResult
+    private func open(_ url: URL, in workspace: WorkspaceModel, fromOutside: Bool = true) -> Bool {
         let root = workspace.rootURL
         let folder = url.deletingLastPathComponent()
         var target = url
@@ -250,6 +263,7 @@ final class ExternalOpener {
         if fromOutside { workspace.buffers[target]?.restrictForOutsideOpen() }
         workspace.reveal(target)
         if let line { workspace.goToLine(line) }
+        return line != nil
     }
 
     /// The open project window whose folder is exactly `folder`.

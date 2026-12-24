@@ -20,7 +20,9 @@ import WebKit
 /// read local files. The `based-preview:` scheme isn't used for it.
 ///
 /// Unless `loadsRemoteContent`, nothing loads from the web (images, styles, scripts,
-/// frames), so opening a document doesn't tell its author it was read.
+/// frames), so opening a document doesn't tell its author it was read. It is off only
+/// for a file downloaded or opened from outside Based (`EditorBuffer`): a project's own
+/// Markdown shows its web images.
 final class DocumentPreview: NSObject, WKNavigationDelegate {
     let webView: PreviewWebView
 
@@ -51,7 +53,7 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
     private var pageNavigation: WKNavigation?
     /// `pageNavigation` has been asked for and hasn't committed yet. Only then may the
     /// page's own URL load, so a self-link, form or script can't swap the page for the
-    /// file on disk.
+    /// file on disk, and a `<meta http-equiv="refresh">` can't load it again and again.
     private var isStartingPage = false
     /// Where to scroll an HTML page to once it has loaded.
     private var pendingScroll: CGPoint?
@@ -78,6 +80,8 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         // Tab and ⇧Tab step through the links, Return follows one: the keyboard's way to a link.
         configuration.preferences.tabFocusesLinks = true
+        // Sound and video start from a click, not from an `autoplay` attribute, which needs no script.
+        configuration.mediaTypesRequiringUserActionForPlayback = .all
         if format != .html {
             configuration.setURLSchemeHandler(LocalFileSchemeHandler(root: self.readAccessURL), forURLScheme: Self.scheme)
             configuration.userContentController.addUserScript(WKUserScript(
@@ -171,7 +175,8 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
             // Set with the load it belongs to, not before: a page still loading from
             // an earlier call would take it when it finishes.
             self.pendingLine = line
-            self.webView.loadHTMLString(Self.page(body: body, isTable: format.isTable, reading: self.reading), baseURL: self.baseURL)
+            self.isStartingPage = true
+            self.pageNavigation = self.webView.loadHTMLString(Self.page(body: body, isTable: format.isTable, reading: self.reading), baseURL: self.baseURL)
         }
     }
 
@@ -338,7 +343,7 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
         // every other navigation is a link and is handled here instead.
         guard let url = navigationAction.request.url,
               navigationAction.targetFrame?.isMainFrame != false,
-              url.absoluteString != baseURL.absoluteString, url.scheme != "about",
+              url.scheme != "about",
               !loadsInPlace(url, navigationAction.navigationType) else {
             // The file as it is on disk, loaded for access to its folder, runs nothing.
             preferences.allowsContentJavaScript = format == .html && runsScripts && pendingHTML == nil
@@ -385,12 +390,16 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
         }
     }
 
-    /// For an HTML file: the page while Based is loading it, and a place in it
-    /// (`#anchor`). Any other navigation to the page itself would load the file from
+    /// The page while Based is loading it and, for an HTML file, a place in it
+    /// (`#anchor`). Any other navigation to an HTML page itself would load the file from
     /// disk, without unsaved edits and in the wrong encoding, so it's cancelled with
-    /// the rest.
+    /// the rest. A Markdown or CSV page loaded again by its own `<meta http-equiv="refresh">`
+    /// would reload every time it loads, or go blank at a URL the scheme won't serve.
     private func loadsInPlace(_ url: URL, _ type: WKNavigationType) -> Bool {
-        guard format == .html, url.isFileURL, url.query == nil,
+        guard format == .html else {
+            return type == .other && isStartingPage && url.absoluteString == baseURL.absoluteString
+        }
+        guard url.isFileURL, url.query == nil,
               url.standardizedFileURL.path(percentEncoded: false) == fileURL.standardizedFileURL.path(percentEncoded: false) else { return false }
         // A jump within the page, which doesn't reload it.
         if url.fragment != nil { return true }
@@ -656,20 +665,35 @@ private final class LocalFileSchemeHandler: NSObject, WKURLSchemeHandler {
         return file
     }
 
+    /// The tasks started and not yet stopped by WebKit. A stopped task may not be answered.
+    private var running: Set<ObjectIdentifier> = []
+
+    /// The file is read off the main thread: a page with many large images, or one on a
+    /// slow volume, would otherwise hold up the app until every one was read.
     func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
-        guard let url = urlSchemeTask.request.url,
-              let file = servableFile(for: url),
-              let data = try? Data(contentsOf: file) else {
+        guard let url = urlSchemeTask.request.url, let file = servableFile(for: url) else {
             urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
             return
         }
-        let mimeType = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-        urlSchemeTask.didReceive(URLResponse(url: url, mimeType: mimeType, expectedContentLength: data.count, textEncodingName: nil))
-        urlSchemeTask.didReceive(data)
-        urlSchemeTask.didFinish()
+        let task = ObjectIdentifier(urlSchemeTask)
+        running.insert(task)
+        Task {
+            let data = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: file) }.value
+            guard running.remove(task) != nil else { return }
+            guard let data else {
+                urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
+                return
+            }
+            let mimeType = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+            urlSchemeTask.didReceive(URLResponse(url: url, mimeType: mimeType, expectedContentLength: data.count, textEncodingName: nil))
+            urlSchemeTask.didReceive(data)
+            urlSchemeTask.didFinish()
+        }
     }
 
-    func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {}
+    func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {
+        running.remove(ObjectIdentifier(urlSchemeTask))
+    }
 }
 
 /// Hosts a buffer's preview web view in the editor card.
