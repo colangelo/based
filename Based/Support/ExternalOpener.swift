@@ -233,11 +233,11 @@ final class ExternalOpener {
         }
     }
 
-    /// Files that will never get a tab: their line is dropped, and a `based --wait` on one returns (#101).
+    /// Files that will never get a tab: their line is dropped, and a `based --wait` on one fails (#101, #132).
     private func didNotOpen(_ urls: [URL]) {
         for url in urls {
             pendingLines[CLIMessage.key(url)] = nil
-            CLIBridge.shared.tabClosed(url)
+            CLIBridge.shared.openFailed(url)
         }
     }
 

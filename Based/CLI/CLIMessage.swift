@@ -13,6 +13,8 @@ enum CLIMessage {
     static let ready = Notification.Name("ac.based.cli.ready")
     /// App → CLI: a tab opened for `token` was closed (`path`), for `based --wait`.
     static let closed = Notification.Name("ac.based.cli.closed")
+    /// App → CLI: a file asked for by `token` (`path`) could not be opened, for `based --wait` (#132).
+    static let failed = Notification.Name("ac.based.cli.failed")
 
     static let bundleIdentifier = "ac.based"
 
@@ -44,7 +46,7 @@ enum CLIMessage {
         ], key: key)
     }
 
-    /// For an answer: "ack" or "closed", with the request's token and, for "closed", the path.
+    /// For an answer: "ack", "closed" or "failed", with the request's token and, for "closed" and "failed", the path.
     static func signature(ofAnswer kind: String, token: String, path: String = "", key: Data) -> String {
         signature([kind, token, path], key: key)
     }

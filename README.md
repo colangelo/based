@@ -214,7 +214,8 @@ your `PATH`). It starts Based if it isn't running.
 | `based -- <path>` | Everything after `--` is a path, even `-notes.md` or `help` |
 | `based --version`, `--help`, `--skill` | The version, the help, a guide for AI agents |
 
-Exit codes: 0 done, 64 bad arguments, 66 a path does not exist, 69 Based could not be started or did not answer.
+Exit codes: 0 done, 64 bad arguments, 66 a path does not exist or (with `--wait`) Based could not open it, 69 Based could
+not be started or did not answer.
 
 ## Installing
 

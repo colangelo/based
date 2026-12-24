@@ -43,7 +43,8 @@ enum BasedCLI {
     // MARK: Talking to the app
 
     /// Sends one request to the running app (launched first if needed), then waits for its ack and, with
-    /// `waitingOn`, until each of those paths is closed in Based.
+    /// `waitingOn`, until each of those paths is closed in Based. One Based could not open is reported, and makes
+    /// the exit 66 once the others are closed (#132).
     private static func send(_ request: [String: Any], waitingOn paths: Set<String> = [], bringToFront: Bool = false) -> Int32 {
         guard ensureRunning() else {
             printError("could not start Based")
@@ -58,6 +59,7 @@ enum BasedCLI {
         let center = DistributedNotificationCenter.default()
         var acknowledged = false
         var open = paths
+        var failed = false
         let ackObserver = center.addObserver(forName: CLIMessage.ack, object: nil, queue: nil) { note in
             guard note.userInfo?["token"] as? String == token,
                   note.userInfo?["signature"] as? String == CLIMessage.signature(ofAnswer: "ack", token: token, key: key)
@@ -71,9 +73,19 @@ enum BasedCLI {
             else { return }
             open.remove(path)
         }
+        let failedObserver = center.addObserver(forName: CLIMessage.failed, object: nil, queue: nil) { note in
+            guard note.userInfo?["token"] as? String == token, let path = note.userInfo?["path"] as? String,
+                  note.userInfo?["signature"] as? String
+                      == CLIMessage.signature(ofAnswer: "failed", token: token, path: path, key: key),
+                  open.remove(path) != nil
+            else { return }
+            printError("Based could not open \(path)")
+            failed = true
+        }
         defer {
             center.removeObserver(ackObserver)
             center.removeObserver(closedObserver)
+            center.removeObserver(failedObserver)
         }
 
         var message = request
@@ -99,7 +111,7 @@ enum BasedCLI {
             }
             _ = spin(until: { open.isEmpty }, timeout: 1)
         }
-        return 0
+        return failed ? 66 : 0
     }
 
     /// Since macOS 14 the app's own `NSApp.activate()` is only a request, which the frontmost app (the terminal)
@@ -192,6 +204,7 @@ enum BasedCLI {
                           project contains open in a reader window: the page, no sidebar, no terminal. path:line
                           goes to that line, in the text (a :column is read but not used).
           -w, --wait      Return only when the files are closed in Based, so `based --wait` works as $EDITOR.
+                          A file Based could not open is reported, and the exit is 66.
           --              What follows is paths only, even when it starts with - (based -- -notes.md).
           update          Check for a Based update now (Based shows it with its Install button).
           update --yes    Check now and install a found update without a click; Based relaunches (-y too).
@@ -233,7 +246,8 @@ enum BasedCLI {
         | Install an update now, no click | `based update --yes` (Based relaunches; unsaved files still ask) |
         | Version | `based --version` |
 
-        Exit codes: 0 done, 64 bad arguments, 66 a path does not exist, 69 Based could not be started or did not answer.
+        Exit codes: 0 done, 64 bad arguments, 66 a path does not exist or (with `--wait`) Based could not open it, 69 Based
+        could not be started or did not answer.
 
         ## Rules
 

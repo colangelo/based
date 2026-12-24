@@ -75,14 +75,23 @@ final class CLIBridge {
         }
     }
 
-    /// A tab closed (or its window), or the file could not be opened: tells a `based --wait` that was waiting on it.
+    /// A tab closed (or its window): tells a `based --wait` that was waiting on it.
     func tabClosed(_ url: URL) {
+        answerWaiting(on: url, kind: "closed", name: CLIMessage.closed)
+    }
+
+    /// The file could not be opened: tells a `based --wait` that was waiting on it, which then fails (#132).
+    func openFailed(_ url: URL) {
+        answerWaiting(on: url, kind: "failed", name: CLIMessage.failed)
+    }
+
+    private func answerWaiting(on url: URL, kind: String, name: Notification.Name) {
         guard let tokens = waiting.removeValue(forKey: CLIMessage.key(url)), let key else { return }
         let path = CLIMessage.key(url)
         for token in tokens {
-            let signature = CLIMessage.signature(ofAnswer: "closed", token: token, path: path, key: key)
+            let signature = CLIMessage.signature(ofAnswer: kind, token: token, path: path, key: key)
             DistributedNotificationCenter.default().postNotificationName(
-                CLIMessage.closed, object: nil, userInfo: ["token": token, "path": path, "signature": signature],
+                name, object: nil, userInfo: ["token": token, "path": path, "signature": signature],
                 deliverImmediately: true
             )
         }
