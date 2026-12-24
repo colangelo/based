@@ -109,9 +109,10 @@ struct AppCommands: Commands {
         CommandGroup(after: .newItem) {
             Divider()
 
+            // A file deleted on disk too: saving writes it again, as its tab says (#94).
             Button("Save") { workspace?.saveActive() }
                 .keybindShortcut(for: .save, keybinds)
-                .disabled(workspace?.activeBuffer.map { $0.isDirty || $0.isUntitled } != true)
+                .disabled(workspace?.activeBuffer.map { $0.needsSaving || $0.isUntitled } != true)
 
             Button("Save As…") { workspace?.saveActiveAs() }
                 .keybindShortcut(for: .saveAs, keybinds)

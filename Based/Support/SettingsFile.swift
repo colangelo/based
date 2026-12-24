@@ -3,8 +3,10 @@ import Observation
 
 /// Every setting but Updates (Sparkle keeps those) in one file, `~/.config/based/settings.toml`: a `[section]` per
 /// part of Based and a commented line per option. Settings writes it whenever a setting changes there (or by a key
-/// such as ⌘+), and an edit to the file made elsewhere (in Based, another editor, a dotfiles tool) applies at once. A
-/// key left out means its default. Window sizes, recent projects and open tabs are state, not settings, and stay out
+/// such as ⌘+), and an edit to the file made elsewhere (in Based, another editor, a dotfiles tool) applies at once,
+/// also when the file is a link into a dotfiles repo, whose target is watched and written (`SettingsDisk`). A write from
+/// Settings never overwrites an edit on disk that Based hasn't read: the edit applies instead (#96). A key left out
+/// means its default. Window sizes, recent projects and open tabs are state, not settings, and stay out
 /// of it.
 ///
 /// While the file doesn't read as TOML, the settings stay as they were, Settings › General names the problem, and
@@ -21,12 +23,17 @@ final class SettingsFile {
     private(set) var problem: String?
 
     @ObservationIgnored private var watcher: ProjectWatcher?
+    /// The folder of the file `settings.toml` links to (a dotfiles repo's), watched too when it isn't
+    /// `~/.config/based`: an edit to the real file there changes nothing in this folder (#96).
+    @ObservationIgnored private var targetWatcher: ProjectWatcher?
+    @ObservationIgnored private var targetFolder: URL?
     @ObservationIgnored private var isApplying = false
     @ObservationIgnored private var writeScheduled = false
     /// The file on disk doesn't read as TOML: writing would throw the user's edit away.
     @ObservationIgnored private var isUnreadable = false
-    /// What Based last wrote, so its own write isn't read back as an edit.
-    @ObservationIgnored private var lastWritten: Data?
+    /// The text Based last read from the file or wrote to it: its own write isn't read back as an edit, and any other
+    /// text on disk is an edit made elsewhere, which a write from Settings must not overwrite (#96).
+    @ObservationIgnored private var known: Data?
 
     private init() {}
 
@@ -39,7 +46,25 @@ final class SettingsFile {
         } else {
             write()
         }
-        watcher = ProjectWatcher(url: folder) { [weak self] _ in self?.apply() } onGitChange: {}
+        watcher = ProjectWatcher(url: folder) { [weak self] _ in self?.fileDidChange() } onGitChange: {}
+        watchTarget()
+    }
+
+    private func fileDidChange() {
+        // The link itself may have changed (relinked to another repo).
+        watchTarget()
+        apply()
+    }
+
+    /// Watches the folder of the file `settings.toml` links to, when that is another folder.
+    private func watchTarget() {
+        let own = Self.url.deletingLastPathComponent().path(percentEncoded: false)
+        let folder = SettingsDisk.target(of: Self.url)?.deletingLastPathComponent()
+        let wanted = folder?.path(percentEncoded: false) == own ? nil : folder
+        guard wanted != targetFolder else { return }
+        targetWatcher?.stop()
+        targetWatcher = wanted.map { ProjectWatcher(url: $0) { [weak self] _ in self?.fileDidChange() } onGitChange: {} }
+        targetFolder = wanted
     }
 
     /// A setting changed in Based: the file follows, once for a burst of changes.
@@ -66,10 +91,10 @@ final class SettingsFile {
     private func apply() {
         // A file deleted holds no edit to keep: the next change writes it again.
         guard let data = try? Data(contentsOf: Self.url) else { isUnreadable = false; return }
-        guard data != lastWritten else { return }
-        // Someone else's edit: what Based wrote is no longer on disk, so a later return to that exact text (an Undo, a
-        // value edited back) is an edit too, not Based's own write coming back (#87).
-        lastWritten = nil
+        guard data != known else { return }
+        // Someone else's edit, now the text Based knows: a later return to what Based wrote before (an Undo, a value
+        // edited back) differs from it, so it is an edit too, not Based's own write coming back (#87).
+        known = data
         let document: [String: Any]
         do {
             document = try TOML.parse(String(decoding: data, as: UTF8.self))
@@ -126,6 +151,33 @@ final class SettingsFile {
     // MARK: Writing
 
     private func write() {
+        let data = rendered()
+        let disk = try? Data(contentsOf: Self.url)
+        switch SettingsDisk.plan(new: data, disk: disk, known: known) {
+        case .unchanged:
+            known = disk
+        case .reread:
+            // An edit saved on disk since Based last read the file (by hand, or a dotfiles tool) wins: it applies, and
+            // the file is not written. Settings says so when the settings it showed were not the file's.
+            apply()
+            if rendered() != data {
+                problem = [problem, "settings.toml changed on disk before Settings saved, so the file’s settings apply:"
+                    + " make your last change in Settings again if it’s gone."].compactMap { $0 }.joined(separator: " ")
+            }
+        case .write:
+            do {
+                try SettingsDisk.write(data, to: Self.url)
+                known = data
+                // Written from the settings themselves, so whatever `problem` named is no longer in the file.
+                problem = nil
+            } catch {
+                problem = "settings.toml can’t be written: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// The file as the settings are now.
+    private func rendered() -> Data {
         var lines = ["# Based settings. Every option is here with its current value; delete a line for its default.",
                      "# Edits here apply at once. A change made in Settings rewrites this file, your comments included."]
         var section: String?
@@ -160,18 +212,7 @@ final class SettingsFile {
                 if let literal = TOML.literal(table[name]!) { lines.append("\(TOML.key(name)) = \(literal)") }
             }
         }
-        let data = Data((lines.joined(separator: "\n") + "\n").utf8)
-        guard data != (try? Data(contentsOf: Self.url)) else { return }
-        do {
-            // Through a link (a dotfiles tool's) to its target: an atomic write to the link itself would replace it
-            // with a plain file, as EditorBuffer.save avoids too.
-            try data.write(to: Self.url.resolvingSymlinksInPath(), options: .atomic)
-            lastWritten = data
-            // Written from the settings themselves, so whatever `problem` named is no longer in the file.
-            problem = nil
-        } catch {
-            problem = "settings.toml can’t be written: \(error.localizedDescription)"
-        }
+        return Data((lines.joined(separator: "\n") + "\n").utf8)
     }
 
     // MARK: Entries

@@ -1,51 +1,49 @@
-/// How deeply a Markdown text's blocks can nest, found without parsing it.
+/// How deeply the Markdown preview lets a document nest, and the stack it renders on (preview review B4, #102).
 ///
-/// swift-markdown builds, walks and frees its tree recursively, one level of the stack per level of the tree, on a
-/// thread of the render task with a small stack. cmark caps how many lists one line opens, but not block quotes, so
-/// a line of `>` thousands long would use the stack up and crash the app (preview review B4, #102).
+/// swift-markdown converts, walks and frees its tree recursively, several KB of stack per level of the tree, block or
+/// inline. cmark itself parses without recursion, but nothing bounds how deep its tree gets: block quotes, emphasis
+/// in emphasis, images in image text. On a thread of the cooperative pool (512 KB) 64 block quotes, or 62
+/// emphases one in another, crashed the app (swift-markdown 0.9.0, Release, measured 2026-12-24).
+/// So the preview counts the depth of cmark's own tree first (`depth(_:)`, in MarkdownNestingDepth.swift), and
+/// converts and walks it on a thread with a large stack.
 nonisolated enum MarkdownNesting {
-    /// The deepest a preview renders. Documents people write nest a few levels.
+    /// The deepest tree a preview renders, counting the document as 1. Of 11,693 Markdown files on ac's Macs the
+    /// deepest was 24 and most were 5 to 8; a table's body adds one level in swift-markdown's tree.
     static let limit = 200
 
-    /// At least as deep as any block quote or list item in `text`. Each level takes, on every line in it, a `>` or a
-    /// list marker, or two columns of indent; a lazy line goes on the one before, which was as deep. A list marker
-    /// (`-`, `+`, `*`, or digits with `.` or `)`) is followed by a space or a tab, so a run of marker characters opens
-    /// one level at most: a long rule (`-----`) or a long number counts as one. So counting a `>` or a run as a
-    /// level, a space as half of one and a tab as two, up to the line's first other character, never counts less
-    /// than the line's depth.
-    static func depthBound(_ text: String) -> Int {
-        var deepest = 0
-        // In half levels.
-        var halves = 0
-        var isInPrefix = true
-        // Inside a run of list-marker characters, which opens one level.
-        var isInRun = false
-        for byte in text.utf8 {
-            switch byte {
-            case UInt8(ascii: "\n"), UInt8(ascii: "\r"):
-                deepest = max(deepest, halves / 2)
-                halves = 0
-                isInPrefix = true
-                isInRun = false
-            case _ where !isInPrefix:
+    /// The stack of the thread that converts, walks and frees the tree: about 8 KB a level was measured, so
+    /// `limit` levels take under 2 MB, and 16 MB held about 2,000.
+    static let stackSize = 16 << 20
+
+    /// How deep the tree under `root` goes, `root` being 1, walked without recursion and without a stack of its
+    /// own, by the links each node has to its first child, its next sibling and its parent.
+    static func depth<Node: Equatable>(
+        of root: Node,
+        firstChild: (Node) -> Node?,
+        next: (Node) -> Node?,
+        parent: (Node) -> Node?
+    ) -> Int {
+        var node = root
+        var level = 1
+        var deepest = 1
+        while true {
+            if let child = firstChild(node) {
+                node = child
+                level += 1
+                deepest = max(deepest, level)
                 continue
-            case UInt8(ascii: " "):
-                halves += 1
-                isInRun = false
-            case UInt8(ascii: "\t"):
-                halves += 4
-                isInRun = false
-            case UInt8(ascii: ">"):
-                halves += 2
-                isInRun = false
-            case UInt8(ascii: "-"), UInt8(ascii: "+"), UInt8(ascii: "*"),
-                 UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "."), UInt8(ascii: ")"):
-                if !isInRun { halves += 2 }
-                isInRun = true
-            default:
-                isInPrefix = false
             }
+            // Up to the nearest node that has a next sibling, and on to that sibling.
+            while node != root {
+                if let sibling = next(node) {
+                    node = sibling
+                    break
+                }
+                guard let up = parent(node) else { return deepest }
+                node = up
+                level -= 1
+            }
+            if node == root { return deepest }
         }
-        return max(deepest, halves / 2)
     }
 }

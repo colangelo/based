@@ -115,7 +115,9 @@ Needs macOS 26 or later.
   blanks, words, characters and bytes, and a tokei-style table of the project by language.
 - **Settings as a file.** Every setting is also in `~/.config/based/settings.toml`, one
   commented line each: edit it in Based (Based › Open Settings File) or anywhere else and
-  it applies at once; a change in Settings writes it back.
+  it applies at once; a change in Settings writes it back. It can be a link into a dotfiles
+  repo: edits to the repo's copy apply too, and Settings writes there, never over an edit
+  it hasn't read yet.
 - **Search in Settings.** A field at the top of Settings' sidebar finds a setting by its name, its section,
   its pane or a word like "dark", "caret" or "tab size", and each keybind by its command. ⌘F goes to the field
   (typing a letter in the pane list starts a search too); ↑/↓ or ⌃N/⌃P pick a result, Return opens its pane

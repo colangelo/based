@@ -19,22 +19,50 @@ nonisolated struct MarkdownHTMLRenderer: MarkupWalker {
     private var diagrams: [String: SequenceDiagram] = [:]
 
     static func render(_ markdown: String) async -> String {
-        guard MarkdownNesting.depthBound(markdown) <= MarkdownNesting.limit else {
+        let split = MarkdownFrontmatter.split(markdown)
+        let head = split.map { html(for: $0.frontmatter) } ?? ""
+        let body = split?.body ?? markdown
+        // swift-markdown's tree is converted, walked and freed recursively, so it is counted first and then only
+        // handled on a large stack (MarkdownNesting, #102).
+        guard MarkdownNesting.depth(body) <= MarkdownNesting.limit else {
             return "<p class=\"note\">This Markdown nests too deeply to preview.</p>\n"
         }
-        var renderer = MarkdownHTMLRenderer()
-        let document: Document
-        if let (frontmatter, body) = MarkdownFrontmatter.split(markdown) {
-            renderer.result = html(for: frontmatter)
-            document = Document(parsing: body)
-        } else {
-            document = Document(parsing: markdown)
+        let parsed = await onLargeStack { () -> Parsed in
+            let document = Document(parsing: body)
+            var finder = DiagramFinder()
+            finder.visit(document)
+            return Parsed(document: document, codes: finder.codes)
         }
-        var finder = DiagramFinder()
-        finder.visit(document)
-        renderer.diagrams = await SequenceDiagram.draw(finder.codes)
-        renderer.visit(document)
-        return renderer.result
+        let diagrams = await SequenceDiagram.draw(parsed.codes)
+        return await onLargeStack {
+            var renderer = MarkdownHTMLRenderer()
+            renderer.result = head
+            renderer.diagrams = diagrams
+            if let document = parsed.document { renderer.visit(document) }
+            // The last reference, so the tree is freed here and not on the caller's stack.
+            parsed.document = nil
+            return renderer.result
+        }
+    }
+
+    /// A document between its parse and its walk, which both run on a large stack, as must the free.
+    nonisolated private final class Parsed: @unchecked Sendable {
+        var document: Document?
+        let codes: [String]
+
+        init(document: Document, codes: [String]) {
+            self.document = document
+            self.codes = codes
+        }
+    }
+
+    /// Runs `work` on a thread of its own with a stack of `MarkdownNesting.stackSize`.
+    private static func onLargeStack<Result: Sendable>(_ work: @escaping @Sendable () -> Result) async -> Result {
+        await withCheckedContinuation { continuation in
+            let thread = Thread { continuation.resume(returning: work()) }
+            thread.stackSize = MarkdownNesting.stackSize
+            thread.start()
+        }
     }
 
     /// A table of the front matter's keys, or the block as written when it is more than a list of keys.

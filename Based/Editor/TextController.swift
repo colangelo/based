@@ -852,7 +852,9 @@ final class TextController: NSObject, NSTextViewDelegate {
     /// Swaps in new text (the file as changed on disk) as one undoable edit that
     /// leaves the buffer clean. Only the differing middle is replaced, so the
     /// selection and scroll position stay put when the change is elsewhere.
-    func replaceText(with newText: String, actionName: String = "Revert") {
+    /// Returns whether the text changed, which then is one more step in the undo history.
+    @discardableResult
+    func replaceText(with newText: String, actionName: String = "Revert") -> Bool {
         let old = textView.string as NSString
         let new = newText as NSString
         let shared = min(old.length, new.length)
@@ -867,16 +869,16 @@ final class TextController: NSObject, NSTextViewDelegate {
 
         let range = NSRange(location: prefix, length: old.length - prefix - suffix)
         let replacement = new.substring(with: NSRange(location: prefix, length: new.length - prefix - suffix))
-        guard range.length > 0 || !replacement.isEmpty else { return }
+        guard range.length > 0 || !replacement.isEmpty else { return false }
 
         isReplacingText = true
         defer { isReplacingText = false }
         for editor in self.shared.editors.allObjects { editor.textView.redetectIndentation() }
-        if textView.shouldChangeText(in: range, replacementString: replacement) {
-            textView.replaceCharacters(in: range, with: replacement)
-            textView.didChangeText()
-            textView.undoManager?.setActionName(actionName)
-        }
+        guard textView.shouldChangeText(in: range, replacementString: replacement) else { return false }
+        textView.replaceCharacters(in: range, with: replacement)
+        textView.didChangeText()
+        textView.undoManager?.setActionName(actionName)
+        return true
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {

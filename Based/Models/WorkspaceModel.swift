@@ -2654,7 +2654,7 @@ final class WorkspaceModel {
             guard panel.runModal() == .OK, let url = panel.url else { return false }
             return save(buffer, as: url)
         }
-        if case .modified = buffer.diskChange(), !confirmOverwrite(buffer) {
+        if DiskSync.asksBeforeSaving(buffer.diskChange()), !confirmOverwrite(buffer) {
             return false
         }
         do {
@@ -2691,8 +2691,7 @@ final class WorkspaceModel {
     /// Returns `true` if the tab may be closed.
     private func confirmDiscardOrSave(_ buffer: EditorBuffer) -> Bool {
         let alert = NSAlert()
-        alert.messageText = "Do you want to save the changes you made to “\(buffer.name)”?"
-        alert.informativeText = "Your changes will be lost if you don’t save them."
+        (alert.messageText, alert.informativeText) = savePrompt(for: buffer)
         alert.addButton(withTitle: "Save")
         addDontSaveButton(to: alert)
         alert.addButton(withTitle: "Cancel")
@@ -2746,8 +2745,7 @@ final class WorkspaceModel {
 
         let alert = NSAlert()
         if unsaved.count == 1 {
-            alert.messageText = "Do you want to save the changes you made to “\(unsaved[0].name)”?"
-            alert.informativeText = "Your changes will be lost if you don’t save them."
+            (alert.messageText, alert.informativeText) = savePrompt(for: unsaved[0])
             alert.addButton(withTitle: "Save")
         } else {
             alert.messageText = "Do you want to save the changes you made to \(unsaved.count) files in “\(name)”?"
@@ -2772,6 +2770,17 @@ final class WorkspaceModel {
                 completion(false)
             }
         }
+    }
+
+    /// What closing asks about one file: its edits or, for a file deleted on disk with none, the text only its tab
+    /// still has (#94).
+    private func savePrompt(for buffer: EditorBuffer) -> (message: String, information: String) {
+        if !buffer.isDirty, buffer.isMissingOnDisk {
+            return ("“\(buffer.name)” was deleted from disk. Do you want to save it again?",
+                    "Its text is only in this tab, and will be lost if you don’t save it.")
+        }
+        return ("Do you want to save the changes you made to “\(buffer.name)”?",
+                "Your changes will be lost if you don’t save them.")
     }
 
     private func addDontSaveButton(to alert: NSAlert) {

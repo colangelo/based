@@ -47,7 +47,8 @@ final class EditorBuffer: Identifiable {
     /// Another app (a `git switch`, a formatter) changed the file while the tab had
     /// unsaved edits, so the edits are now on top of a version the file no longer
     /// has. Cleared by saving, reverting, keeping the edits, or the file going back
-    /// to what it was.
+    /// to what it was. Set too by undoing a reload from disk when the file is no
+    /// longer the version the text from before the reload was based on (#93).
     private(set) var isChangedOnDisk = false
     /// The file on disk as Based last read or wrote it, to tell when another app
     /// changes it.
@@ -394,11 +395,15 @@ final class EditorBuffer: Identifiable {
         controller.updateStatus()
     }
 
-    /// Whether closing it should ask to save: edited files, and untitled ones with
-    /// any text (an empty untitled tab just closes).
+    /// Whether closing it should ask to save: edited files, files deleted or moved
+    /// away on disk, whose text is then only here (#94), and untitled ones with any
+    /// text (an empty untitled tab just closes).
     var needsSaving: Bool {
-        if isUntitled { return !(textController?.textView.string.isEmpty ?? true) }
-        return isDirty
+        DiskSync.needsSaving(
+            isUntitled: isUntitled, isText: textController != nil,
+            isEmpty: textController?.textView.string.isEmpty ?? true,
+            isDirty: isDirty, isMissingOnDisk: isMissingOnDisk
+        )
     }
 
     /// `name`, when given, titles the tab in place of the file's own name (see `name`).
@@ -875,11 +880,7 @@ final class EditorBuffer: Identifiable {
 
     // MARK: Changes on disk
 
-    enum DiskChange {
-        case unchanged
-        case modified(Data?)
-        case deleted
-    }
+    typealias DiskChange = DiskSync.Change
 
     /// Compares the file on disk with what Based last read or wrote. A new
     /// modification date with the same bytes (a `touch`, a checkout of the same
@@ -903,27 +904,26 @@ final class EditorBuffer: Identifiable {
     /// (it isn't text) and should be opened again.
     func syncWithDisk() -> Bool {
         guard !isUntitled else { return false }
-        switch diskChange() {
-        case .unchanged:
-            // Includes a file put back as it was, as by switching back to the branch.
-            if isMissingOnDisk { isMissingOnDisk = false }
-            if isChangedOnDisk { isChangedOnDisk = false }
+        let change = diskChange()
+        let (flags, response) = DiskSync.respond(
+            to: change, isText: textController != nil, isDirty: isDirty, flags: diskFlags
+        )
+        diskFlags = flags
+        switch response {
+        case .none: return false
+        case .reopen: return true
+        case .reload:
+            if case .modified(let data?) = change { revert(to: data) }
             return false
-        case .deleted:
-            if !isMissingOnDisk { isMissingOnDisk = true }
-            if isChangedOnDisk { isChangedOnDisk = false }
-            return false
-        case .modified(let data):
-            if isMissingOnDisk { isMissingOnDisk = false }
-            guard textController != nil else { return true }
-            if !isDirty, let data {
-                revert(to: data)
-            } else if !isChangedOnDisk {
-                // Edited here too: keep the edits, and say so before more are made
-                // on the old version. Saving still asks which version wins.
-                isChangedOnDisk = true
-            }
-            return false
+        }
+    }
+
+    /// `isMissingOnDisk` and `isChangedOnDisk`, each set only when it changes, for the views that watch them.
+    private var diskFlags: DiskSync.Flags {
+        get { DiskSync.Flags(isMissingOnDisk: isMissingOnDisk, isChangedOnDisk: isChangedOnDisk) }
+        set {
+            if isMissingOnDisk != newValue.isMissingOnDisk { isMissingOnDisk = newValue.isMissingOnDisk }
+            if isChangedOnDisk != newValue.isChangedOnDisk { isChangedOnDisk = newValue.isChangedOnDisk }
         }
     }
 
@@ -938,7 +938,8 @@ final class EditorBuffer: Identifiable {
     }
 
     /// Replaces the text with the file on disk, discarding unsaved edits. It's one
-    /// undoable change, so ⌘Z brings the edits back.
+    /// undoable change, so ⌘Z brings the edits back, and with them the version of
+    /// the file they were based on.
     func revertToDisk() {
         guard let data = try? Data(contentsOf: url) else { return }
         revert(to: data)
@@ -947,18 +948,51 @@ final class EditorBuffer: Identifiable {
     private func revert(to data: Data) {
         guard let controller = textController, !TextFile.looksBinary(data),
               let (text, newEncoding) = TextFile.decode(data) else { return }
+        let before = diskBase
         encoding = newEncoding
         hasByteOrderMark = TextFile.hasByteOrderMark(data, encoding: newEncoding)
-        controller.replaceText(with: text)
+        let changed = controller.replaceText(with: text)
         diskSnapshot = Self.attributes(of: url).map { DiskSnapshot(attributes: $0, digest: Self.digest(of: data)) }
         savedText = text as NSString
         isDirty = false
         isMissingOnDisk = false
         isChangedOnDisk = false
+        // In the same undo step as the text: undoing the reload puts back what the text before it was based on.
+        if changed, let undoManager = controller.textView.undoManager {
+            registerUndo(of: DiskSync.Reload(before: before, after: diskBase), isUndone: false, in: undoManager)
+        }
         if isShowingPreview, let preview {
             preview.topVisibleLine { line in
                 preview.show(controller.textView.string, line: line)
             }
+        }
+    }
+
+    /// The version of the file the text is based on, and how its bytes were read.
+    private struct DiskBase {
+        let snapshot: DiskSnapshot?
+        let encoding: String.Encoding
+        let hasByteOrderMark: Bool
+    }
+
+    private var diskBase: DiskBase {
+        get { DiskBase(snapshot: diskSnapshot, encoding: encoding, hasByteOrderMark: hasByteOrderMark) }
+        set {
+            diskSnapshot = newValue.snapshot
+            encoding = newValue.encoding
+            hasByteOrderMark = newValue.hasByteOrderMark
+        }
+    }
+
+    /// The undo history's step for a reload from disk, which undoes it (`isUndone` false) or redoes it, and
+    /// registers the opposite step. Undone, the file another app changed since the version from before is a change
+    /// under edits again, so Save asks before writing the old text over it (#93); the text view puts the text back.
+    private func registerUndo(of reload: DiskSync.Reload<DiskBase>, isUndone: Bool, in undoManager: UndoManager) {
+        undoManager.registerUndo(withTarget: self) { buffer in
+            let undone = !isUndone
+            buffer.diskBase = reload.base(isUndone: undone)
+            buffer.diskFlags = reload.flags(change: buffer.diskChange(), flags: buffer.diskFlags)
+            buffer.registerUndo(of: reload, isUndone: undone, in: undoManager)
         }
     }
 
