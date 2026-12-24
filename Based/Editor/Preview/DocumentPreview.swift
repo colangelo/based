@@ -159,12 +159,14 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
             return
         }
         // Off the main actor, as a large file takes a while to turn into HTML. A newer
-        // call takes over from one that is still rendering.
+        // call takes over from one that is still rendering, which stops between diagrams.
         renderTask?.cancel()
         renderTask = Task { [weak self, format] in
-            let body = await Task.detached(priority: .userInitiated) {
-                format.html(for: text)
-            }.value
+            // A detached task isn't cancelled with this one unless told to.
+            let rendering = Task.detached(priority: .userInitiated) {
+                await format.html(for: text)
+            }
+            let body = await withTaskCancellationHandler { await rendering.value } onCancel: { rendering.cancel() }
             guard let self, !Task.isCancelled else { return }
             // Set with the load it belongs to, not before: a page still loading from
             // an earlier call would take it when it finishes.
@@ -480,6 +482,24 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
         th, td { border: 1px solid rgba(128, 128, 128, 0.3); padding: 6px 12px; }
         th { font-weight: 600; background: rgba(128, 128, 128, 0.08); }
         img { max-width: 100%; }
+        /* A diagram's text is as large as the text around it. A wide one shrinks to fit,
+           but only while it can still be read; then it scrolls, like a table. */
+        .diagram { margin: 0 0 1em; overflow-x: auto; }
+        .diagram > svg {
+          --width: calc(var(--natural-width) * \(reading.fontSize / SequenceDiagram.fontSize));
+          display: block; margin: 0 auto; height: auto; max-width: none !important;
+          width: max(min(100%, var(--width)), 0.7 * var(--width));
+        }
+        .diagram {
+          --mermaid-primaryTextColor: currentColor; --mermaid-noteTextColor: currentColor;
+          --mermaid-actorBkg: rgba(128, 128, 128, 0.10); --mermaid-rectBkgColor: rgba(128, 128, 128, 0.12);
+          --mermaid-actorBorder: rgba(0, 0, 0, 0.35); --mermaid-actorLineColor: rgba(0, 0, 0, 0.22);
+          --mermaid-signalColor: #55555A; --mermaid-sequenceNumberColor: #FFFFFF;
+          /* Drawn over lines, so not see-through. */
+          --mermaid-mainBkg: #FFFFFF; --mermaid-labelBoxBkgColor: #F4F4F5;
+          --mermaid-activationBkgColor: #E4E4E7; --mermaid-activationBorderColor: #A9A9AF;
+          --mermaid-noteBkgColor: #FFF7DB; --mermaid-noteBorderColor: #E0CB86;
+        }
         /* Front matter: a table of its keys at the top, as GitHub shows it. */
         table.frontmatter { display: table; width: 100%; font-size: 0.88em; line-height: 1.45; margin-bottom: 1.6em; }
         table.frontmatter th { width: 1%; white-space: nowrap; text-align: left; vertical-align: top; font-weight: 500; opacity: 0.75; }
@@ -504,6 +524,15 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
           blockquote { color: rgba(255, 255, 255, 0.6); }
           .csv th { background: rgba(44, 44, 46, 0.94); }
           .note { color: rgba(255, 255, 255, 0.5); }
+          .diagram {
+            --mermaid-actorBorder: rgba(255, 255, 255, 0.4); --mermaid-actorLineColor: rgba(255, 255, 255, 0.25);
+            --mermaid-signalColor: #C4C4C9; --mermaid-sequenceNumberColor: #1C1C1E;
+            --mermaid-mainBkg: #1C1C1E; --mermaid-labelBoxBkgColor: #3A3A3C;
+            --mermaid-activationBkgColor: #58585C; --mermaid-activationBorderColor: #8E8E93;
+            --mermaid-noteBkgColor: #453E26; --mermaid-noteBorderColor: #7A6C3A;
+          }
+          /* Background colors written in a diagram are mostly pale, made for dark text. */
+          .diagram .rect { fill-opacity: 0.25; }
           \(tokens.dark)
         }
         """

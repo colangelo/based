@@ -59,6 +59,11 @@ private struct QuickOpenPanel: View {
             if model.isIndexing {
                 ProgressView()
                     .controlSize(.small)
+            } else if model.isIndexLimited {
+                Text("First \(ProjectFileIndex.maxFiles.formatted()) files")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .help("The project has more files than Quick Open lists.")
             }
         }
         .padding(.horizontal, 14)

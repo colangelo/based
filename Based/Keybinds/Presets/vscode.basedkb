@@ -167,6 +167,15 @@
             ]
         },
         {
+            "id": "replace_in_project",
+            "title": "Replace in Project",
+            "key": "h",
+            "mods": [
+                "shift",
+                "cmd"
+            ]
+        },
+        {
             "id": "source_control",
             "title": "Source Control",
             "key": "g",
@@ -519,6 +528,44 @@
             "key": "↓",
             "mods": [
                 "opt",
+                "cmd"
+            ]
+        },
+        {
+            "id": "fold",
+            "title": "Fold",
+            "key": "[",
+            "mods": [
+                "opt",
+                "cmd"
+            ]
+        },
+        {
+            "id": "unfold",
+            "title": "Unfold",
+            "key": "]",
+            "mods": [
+                "opt",
+                "cmd"
+            ]
+        },
+        {
+            "id": "fold_all",
+            "title": "Fold All",
+            "key": "←",
+            "mods": [
+                "opt",
+                "shift",
+                "cmd"
+            ]
+        },
+        {
+            "id": "unfold_all",
+            "title": "Unfold All",
+            "key": "→",
+            "mods": [
+                "opt",
+                "shift",
                 "cmd"
             ]
         },

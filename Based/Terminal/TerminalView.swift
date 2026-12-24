@@ -97,6 +97,11 @@ final class TerminalView: NSView {
     var pressedLink: TerminalLink?
     /// The cell `hoveredLink` was last looked for in.
     var probedLinkCell: (column: Int, row: Int)?
+    /// The look on disk for the file a path under the pointer names, while one is under way.
+    var linkProbe: Task<Void, Never>?
+    /// Counts the looks for `hoveredLink`, so that a look on disk that ends after the
+    /// pointer or the text moved on is not taken for the link that is there now.
+    var linkLookups = 0
 
     // Buffers reused from one frame to the next.
     private var drawCells: [DrawCell] = []
@@ -144,9 +149,8 @@ final class TerminalView: NSView {
     /// Frees everything that refers to the session's terminal, which is about to
     /// go. The view draws nothing and takes no input afterwards.
     func releaseTerminal() {
-        hoveredLink = nil
+        forgetHoveredLink()
         pressedLink = nil
-        probedLinkCell = nil
         blinkTimer?.invalidate()
         blinkTimer = nil
         autoscrollTimer?.invalidate()
@@ -365,8 +369,9 @@ final class TerminalView: NSView {
             let moved = before.map { $0.column != cursor?.column || $0.row != cursor?.row } ?? false
             placeComet(moved: moved)
         }
-        // The text under a resting pointer may be another link now, or none.
-        if hoveredLink != nil { updateHoveredLink() }
+        // The text under a resting pointer may be another link now, or none. A look on
+        // disk still under way is for the old text: looking again marks it stale.
+        if hoveredLink != nil || linkProbe != nil { updateHoveredLink() }
     }
 
     private func readCursor() -> Cursor? {

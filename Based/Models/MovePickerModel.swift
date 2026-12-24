@@ -50,9 +50,9 @@ final class MovePickerModel {
         isIndexing = true
         let root = rootURL
         indexTask = Task { [weak self] in
-            let folders = await Task.detached(priority: .userInitiated) {
+            let folders = await runDetached {
                 ProjectFileIndex.scanFolders(root: root)
-            }.value
+            }
             guard let self, !Task.isCancelled else { return }
             self.folders = folders
             self.isIndexing = false

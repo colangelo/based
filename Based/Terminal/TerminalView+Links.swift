@@ -77,17 +77,60 @@ extension TerminalView {
 
     private typealias Position = (column: Int, row: Int)
 
+    /// A path in the text, the cells it takes and the line it names, whose file is
+    /// still to be looked for on disk.
+    private struct PathCandidate {
+        let path: String
+        let spans: [TerminalLink.Span]
+        let line: Int?
+
+        func link(to file: URL) -> TerminalLink {
+            TerminalLink(url: file, spans: spans, line: line)
+        }
+    }
+
+    /// What the text at a point links to: a link found from the text alone, or paths
+    /// whose files are still to be looked for on disk, the first found winning.
+    private enum LinkLookup {
+        case link(TerminalLink?)
+        case paths([PathCandidate], directories: [URL])
+    }
+
     /// The link at a point in the view, if there's one.
     func link(at point: CGPoint) -> TerminalLink? {
-        guard session?.terminal != nil, columns > 0, rows > 0, bounds.contains(point) else { return nil }
+        switch lookUpLink(at: point) {
+        case .link(let link):
+            return link
+        case .paths(let candidates, let directories):
+            return Self.firstFile(among: candidates.map(\.path), in: directories).map { candidates[$0.index].link(to: $0.url) }
+        }
+    }
+
+    /// The link a ⌘ click at `point` follows: what the hover found in that cell, so
+    /// the click does not ask the disk again on the main thread (#103). While that
+    /// look on disk is still under way the click follows nothing rather than wait.
+    /// The text is read here only when the cell was not looked at, as in a window
+    /// that was not key.
+    func clickedLink(at point: CGPoint) -> TerminalLink? {
+        let cell = cell(at: point)
+        if let hoveredLink, hoveredLink.contains(column: cell.column, row: cell.row) { return hoveredLink }
+        if let probedLinkCell, probedLinkCell == cell { return nil }
+        return link(at: point)
+    }
+
+    private func lookUpLink(at point: CGPoint) -> LinkLookup {
+        guard session?.terminal != nil, columns > 0, rows > 0, bounds.contains(point) else { return .link(nil) }
         var position: Position = cell(at: point)
         // The second half of a wide character belongs to its first.
         if position.column > 0, let cell = gridCell(at: position)?.cell, Self.isSpacer(cell) {
             position.column -= 1
         }
-        if let link = markedLink(at: position) { return link }
-        guard let run = run(at: position) else { return nil }
-        return addressLink(in: run) ?? pathLink(in: run)
+        if let link = markedLink(at: position) { return .link(link) }
+        guard let run = run(at: position) else { return .link(nil) }
+        if let link = addressLink(in: run) { return .link(link) }
+        guard let directories = session?.workingDirectories else { return .link(nil) }
+        let candidates = pathCandidates(in: run)
+        return candidates.isEmpty ? .link(nil) : .paths(candidates, directories: directories)
     }
 
     // MARK: Hover
@@ -96,23 +139,51 @@ extension TerminalView {
     /// up, or the text under it changed.
     ///
     /// Looking for a path asks the disk whether the file is there, so a pointer
-    /// that moved within a cell (`pointerMoved`) isn't looked under again.
+    /// that moved within a cell (`pointerMoved`) isn't looked under again, and the
+    /// disk is asked off the main thread: a network volume that went away or a disk
+    /// that's asleep can take seconds to answer (#103).
     func updateHoveredLink(modifiers: NSEvent.ModifierFlags = NSEvent.modifierFlags, pointerMoved: Bool = false) {
-        guard modifiers.contains(.command), let window, window.isKeyWindow else {
-            hoveredLink = nil
-            probedLinkCell = nil
-            return
-        }
+        guard modifiers.contains(.command), let window, window.isKeyWindow else { return forgetHoveredLink() }
         let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        guard visibleRect.contains(point) else {
-            hoveredLink = nil
-            probedLinkCell = nil
-            return
-        }
+        guard visibleRect.contains(point) else { return forgetHoveredLink() }
         let cell = cell(at: point)
         if pointerMoved, let probedLinkCell, probedLinkCell == cell { return }
         probedLinkCell = cell
-        hoveredLink = link(at: point)
+        linkLookups += 1
+        switch lookUpLink(at: point) {
+        case .link(let link):
+            hoveredLink = link
+        case .paths(let candidates, let directories):
+            // Until the disk answers, the link shown stays only if it's still under the pointer.
+            if let hoveredLink, !hoveredLink.contains(column: cell.column, row: cell.row) { self.hoveredLink = nil }
+            probeFiles(candidates, in: directories)
+        }
+    }
+
+    func forgetHoveredLink() {
+        hoveredLink = nil
+        probedLinkCell = nil
+        linkLookups += 1
+    }
+
+    /// One look on disk at a time. One that ends after the pointer or the text moved
+    /// on is dropped, and the link under the pointer is looked for again.
+    private func probeFiles(_ candidates: [PathCandidate], in directories: [URL]) {
+        guard linkProbe == nil else { return }
+        let lookup = linkLookups
+        let paths = candidates.map(\.path)
+        linkProbe = Task { [weak self] in
+            let found = await Task.detached(priority: .userInitiated) {
+                TerminalView.firstFile(among: paths, in: directories)
+            }.value
+            guard let self else { return }
+            self.linkProbe = nil
+            guard self.linkLookups == lookup else {
+                self.updateHoveredLink()
+                return
+            }
+            self.hoveredLink = found.map { candidates[$0.index].link(to: $0.url) }
+        }
     }
 
     override func flagsChanged(with event: NSEvent) {
@@ -121,8 +192,7 @@ extension TerminalView {
     }
 
     override func mouseExited(with event: NSEvent) {
-        hoveredLink = nil
-        probedLinkCell = nil
+        forgetHoveredLink()
     }
 
     // MARK: Opening
@@ -348,13 +418,14 @@ extension TerminalView {
     private static let pathOpeners = Set("'([".unicodeScalars.map(\.value))
     private static let pathClosers = Set(".,;:!?')]".unicodeScalars.map(\.value))
 
-    /// A file a program named, with the line if it gave one: "Editor.swift:42:7"
-    /// from a compiler, "notes.md:3:" from a search, "main.ts(12,5)", or only the
-    /// name, as `ls` and `git status` print it. Anything is a link whose file is
-    /// there, which is what tells a path from a word.
-    private func pathLink(in run: Run) -> TerminalLink? {
+    /// The paths a program may have named around the pointer, in the order they're
+    /// tried, with the line if it gave one: "Editor.swift:42:7" from a compiler,
+    /// "notes.md:3:" from a search, "main.ts(12,5)", or only the name, as `ls` and
+    /// `git status` print it. Anything is a link whose file is there (`firstFile`),
+    /// which is what tells a path from a word.
+    private func pathCandidates(in run: Run) -> [PathCandidate] {
         let characters = run.characters, pointer = run.pointer
-        guard characters.count <= Self.longestPath, let directories = session?.workingDirectories else { return nil }
+        guard characters.count <= Self.longestPath else { return [] }
         func character(_ index: Int) -> UInt32? { characters.indices.contains(index) ? characters[index] : nil }
         func number(at index: Int) -> (value: Int, end: Int)? {
             var end = index
@@ -387,18 +458,28 @@ extension TerminalView {
         while end > start, Self.pathClosers.contains(characters[end - 1]) { end -= 1 }
         endings.append((end, end, nil))
 
-        for ending in endings where ending.path > start && pointer < ending.link {
-            guard let url = Self.file(at: run.text(start..<ending.path), in: directories) else { continue }
+        return endings.filter { $0.path > start && pointer < $0.link }.map { ending in
             var line = ending.line
             if line == nil, ending.link == characters.count { line = lineNamed(after: run) }
-            return TerminalLink(url: url, spans: Self.spans(of: Array(run.cells[start..<ending.link])), line: line)
+            return PathCandidate(
+                path: run.text(start..<ending.path), spans: Self.spans(of: Array(run.cells[start..<ending.link])), line: line
+            )
+        }
+    }
+
+    /// The first of `paths` that names a file, and the file. It asks the disk, so it
+    /// runs off the main thread while the pointer hovers.
+    private nonisolated static func firstFile(among paths: [String], in directories: [URL]) -> (index: Int, url: URL)? {
+        for (index, path) in paths.enumerated() {
+            if let url = file(at: path, in: directories) { return (index, url) }
         }
         return nil
     }
 
     /// The file a path names, if there's one: the path as it is, or from one of the
-    /// folders it may be relative to.
-    private static func file(at path: String, in directories: [URL]) -> URL? {
+    /// folders it may be relative to. Only a regular file, followed through links:
+    /// a device or a FIFO is never offered to be opened (#103).
+    private nonisolated static func file(at path: String, in directories: [URL]) -> URL? {
         guard !path.contains("://") else { return nil }
         var paths = [(path as NSString).expandingTildeInPath]
         // A diff names the two sides of a file "a/…" and "b/…".
@@ -406,8 +487,8 @@ extension TerminalView {
         for path in paths {
             let candidates = path.hasPrefix("/") ? [URL(fileURLWithPath: path)] : directories.map { $0.appendingPathComponent(path) }
             for candidate in candidates {
-                var isDirectory: ObjCBool = false
-                if FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDirectory), !isDirectory.boolValue {
+                var info = stat()
+                if stat(candidate.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG {
                     return candidate.standardizedFileURL
                 }
             }

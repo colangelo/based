@@ -319,6 +319,13 @@ private struct EditorPane: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            PaneClickTracker {
+                if !workspace.isQuickOpenVisible { workspace.paneContentWasClicked(pane) }
+                // The pane's own tracker sees to the keyboard.
+                return false
+            } settle: {}
+        )
         .overlay {
             // Where a tab being dragged from another pane would land.
             if workspace.tabDropPane == pane {
@@ -457,6 +464,7 @@ private struct EditorTabBar: View {
                         EditorTab(
                             url: url,
                             isActive: url == workspace.activeTab(in: pane),
+                            isPassing: url == workspace.passingTab(in: pane),
                             isInFocusedPane: pane == workspace.focusedPane,
                             isDirty: workspace.buffers[url]?.isDirty == true,
                             isMissing: workspace.buffers[url]?.isMissingOnDisk == true,
@@ -897,6 +905,8 @@ private struct EditorTab: View {
     let url: URL
     /// The tab its pane shows.
     let isActive: Bool
+    /// The next file the keys reach in the tree takes its place.
+    let isPassing: Bool
     /// Whether its pane is the focused one: the active tab of another pane is drawn quieter.
     let isInFocusedPane: Bool
     let isDirty: Bool
@@ -934,8 +944,10 @@ private struct EditorTab: View {
                 .font(.callout)
                 .lineLimit(1)
                 .strikethrough(isMissing)
+                .italic(isPassing)
                 .help(isMissing ? "Deleted from disk. Save to write it again."
-                    : isChangedOnDisk ? "Changed on disk since you started editing it." : "")
+                    : isChangedOnDisk ? "Changed on disk since you started editing it."
+                    : isPassing ? "The next file you go to with the arrow keys in the tree opens here. Click or edit this one to keep it." : "")
 
             ZStack {
                 if isDirty && !isHovering {
@@ -1629,7 +1641,7 @@ private struct PDFPreview: View {
 
     var body: some View {
         if file.isLocked {
-            PDFPasswordPrompt(file: file, name: name)
+            PDFPasswordPrompt(file: file, name: name, takesFocus: takesFocus)
                 // Each locked tab keeps its own half-typed password.
                 .id(ObjectIdentifier(file))
         } else {
@@ -1659,6 +1671,7 @@ private struct PDFPreview: View {
 private struct PDFPasswordPrompt: View {
     let file: EditorBuffer.PDFFile
     let name: String
+    let takesFocus: Bool
 
     @State private var password = ""
     @State private var wasRejected = false
@@ -1680,7 +1693,8 @@ private struct PDFPasswordPrompt: View {
                     .disabled(password.isEmpty)
             }
         }
-        .onAppear { isFocused = true }
+        // Not while the keys pass over files in the tree, which keeps the keyboard.
+        .onAppear { if takesFocus, EditorFocus.mayTake(in: NSApp.keyWindow) { isFocused = true } }
     }
 
     private func unlock() {

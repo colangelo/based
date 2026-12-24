@@ -16,6 +16,8 @@ struct ProjectSession: Codable {
         var id: PaneLayout.PaneID
         var tabs: [String]
         var activeTab: String?
+        /// See `PaneTabs.passing`.
+        var passingTab: String?
     }
 
     /// How the editor area was divided, and which tabs each pane had.
@@ -29,6 +31,8 @@ struct ProjectSession: Codable {
     var tabs: [Tab]
     /// The tab the focused pane showed.
     var activeTab: String?
+    /// The single pane's `PaneTabs.passing`; with a split, each pane has its own.
+    var passingTab: String?
     var isSidebarVisible: Bool
     /// `nil` in sessions saved before each window kept its own width.
     var sidebarWidth: Double?

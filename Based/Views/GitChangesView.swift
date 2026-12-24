@@ -694,7 +694,7 @@ private struct GitChangeRow: View {
             Button("Show File History") { workspace.showFileHistory(url) }
             if change.status != .deleted {
                 Button("Open File") {
-                    workspace.open(url)
+                    workspace.open(url, preferSource: true)
                     if let buffer = workspace.buffers[url] { workspace.showText(of: buffer) }
                 }
                 Button("Reveal in Explorer") { workspace.revealInTree(url) }

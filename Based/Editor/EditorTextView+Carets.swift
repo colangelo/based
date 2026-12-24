@@ -417,7 +417,10 @@ extension EditorTextView {
     }
 
     override func moveRight(_ sender: Any?) {
-        guard hasExtraCarets else { return super.moveRight(sender) }
+        guard hasExtraCarets else {
+            if !moveRightPastFold() { super.moveRight(sender) }
+            return
+        }
         moveCarets(collapsingTo: { NSMaxRange($0) }, to: { Self.nextCharacter($0, $1) })
     }
 
@@ -611,6 +614,9 @@ extension EditorTextView {
             if index == new.primary { primary = merged.count - 1 }
         }
 
+        // As the selection does, a caret opens the fold it's put in.
+        if let folding { for caret in merged { folding.reveal(caret.range) } }
+
         let selection = merged[primary]
         caretState.primary = selection
         caretState.extras = merged.enumerated().filter { $0.offset != primary }.map(\.element)
@@ -748,19 +754,12 @@ extension EditorTextView {
 
     /// The offset `column` columns (tabs expanded) into the line starting at
     /// `lineStart`, or the line's end if it's shorter. Columns are counted as
-    /// `visualColumn(at:)` counts them, one for each UTF-16 unit, so a caret lands at the
+    /// `visualColumn(at:)` counts them, one for each character, so a caret lands at the
     /// column the carets aim for; it never lands inside a composed character.
     func location(ofColumn column: Int, inLineStartingAt lineStart: Int) -> Int {
         let text = string as NSString
         var start = 0, end = 0, contentsEnd = 0
         text.getLineStart(&start, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: lineStart, length: 0))
-        var current = 0
-        var index = start
-        while index < contentsEnd, current < column {
-            let sequence = text.rangeOfComposedCharacterSequence(at: index)
-            current += text.character(at: index) == 0x09 ? Self.tabWidth - current % Self.tabWidth : sequence.length
-            index = NSMaxRange(sequence)
-        }
-        return index
+        return LineText.location(ofColumn: column, lineStart: start, contentsEnd: contentsEnd, in: text, tabWidth: Self.tabWidth)
     }
 }

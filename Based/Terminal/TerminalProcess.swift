@@ -20,11 +20,13 @@ nonisolated final class TerminalProcess: @unchecked Sendable {
     /// Unread output past which reading pauses until the main thread catches up, so
     /// a command that floods the terminal can't grow the buffer without bound.
     private static let highWaterMark = 1 << 20
+    /// Seconds a shell has to end after the hang-up before it is killed.
+    private static let hangUpGrace = 2.0
 
     private let master: Int32
     private let pid: pid_t
     private let onOutput: @MainActor (Data) -> Void
-    private let onExit: @MainActor () -> Void
+    private let onExit: @MainActor (Int32) -> Void
 
     /// Reads the shell's output and watches for its exit.
     private let ioQueue = DispatchQueue(label: "ac.based.terminal.io")
@@ -65,7 +67,7 @@ nonisolated final class TerminalProcess: @unchecked Sendable {
         directory: URL,
         size: Size,
         onOutput: @escaping @MainActor (Data) -> Void,
-        onExit: @escaping @MainActor () -> Void
+        onExit: @escaping @MainActor (Int32) -> Void
     ) {
         // A leading "-" is how a shell is told it's a login shell, which is what
         // sets up the user's PATH: an app launched from the Finder has a bare one.
@@ -215,6 +217,29 @@ nonisolated final class TerminalProcess: @unchecked Sendable {
         return tcgetpgrp(master) == pid
     }
 
+    /// A program the shell started is running in front (the terminal's foreground
+    /// process group is not the shell's), or one is suspended with ⌃Z: the hang-up
+    /// ends both. Other children that run in the background, such as a prompt's
+    /// helpers, are not counted.
+    var hasRunningJob: Bool {
+        guard !closed else { return false }
+        let front = tcgetpgrp(master)
+        return (front > 0 && front != pid) || hasStoppedChild
+    }
+
+    private var hasStoppedChild: Bool {
+        var children = [pid_t](repeating: 0, count: 256)
+        // The buffer's size is in bytes; the result is the number of pids.
+        let count = proc_listchildpids(pid, &children, Int32(children.count * MemoryLayout<pid_t>.size))
+        guard count > 0 else { return false }
+        return children.prefix(Int(count)).contains { child in
+            var info = proc_bsdinfo()
+            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+            return child > 0 && proc_pidinfo(child, PROC_PIDTBSDINFO, 0, &info, size) == size
+                && info.pbi_status == UInt32(SSTOP)
+        }
+    }
+
     /// Hangs up on the shell and stops reporting its output and its exit.
     func terminate() {
         lock.lock()
@@ -227,6 +252,11 @@ nonisolated final class TerminalProcess: @unchecked Sendable {
         // can't reach another process that was given the same id since.
         ioQueue.async { [self] in
             if !didReap { kill(pid, SIGHUP) }
+        }
+        // A shell that traps or ignores the hang-up would stay as an orphan, with this object
+        // alive for it. Its background jobs are the user's to keep, so only the shell is killed.
+        ioQueue.asyncAfter(deadline: .now() + Self.hangUpGrace) { [self] in
+            if !didReap { kill(pid, SIGKILL) }
         }
     }
 
@@ -317,13 +347,15 @@ nonisolated final class TerminalProcess: @unchecked Sendable {
         guard result != 0 else { return }
         didReap = true
         exitSource.cancel()
+        // The exit code, or 128 and the signal's number for a shell that was killed, as a shell reports it.
+        let code: Int32 = (status & 0x7f) == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
         DispatchQueue.main.async { [self] in
             // After the output read so far: it was queued first.
             lock.lock()
             let isTerminated = isTerminated
             lock.unlock()
             guard !isTerminated else { return }
-            MainActor.assumeIsolated { onExit() }
+            MainActor.assumeIsolated { onExit(code) }
         }
     }
 

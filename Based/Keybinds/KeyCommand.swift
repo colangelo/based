@@ -45,6 +45,7 @@ enum ConfigKeyCommand: String, KeyCommand {
     case explorer
     case focusEditor = "focus_editor"
     case findInProject = "find_in_project"
+    case replaceInProject = "replace_in_project"
     case sourceControl = "source_control"
     case filterTreeFiles = "filter_tree_files"
     case refreshExplorer = "refresh_explorer"
@@ -86,6 +87,10 @@ enum ConfigKeyCommand: String, KeyCommand {
     case duplicateLineDown = "duplicate_line_down"
     case addCaretAbove = "add_caret_above"
     case addCaretBelow = "add_caret_below"
+    case fold
+    case unfold
+    case foldAll = "fold_all"
+    case unfoldAll = "unfold_all"
     case toggleInvisibles = "toggle_invisibles"
     case toggleWordWrap = "toggle_word_wrap"
     case nextAppearance = "next_appearance"

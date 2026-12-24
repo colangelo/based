@@ -30,7 +30,13 @@ extension EditorTextView {
         let opensBlock: Bool
         switch opener {
         case 0x7B /* { */, 0x5B /* [ */, 0x28 /* ( */: opensBlock = true
-        case 0x3A /* : */: opensBlock = language?.opensBlockWithColon == true
+        case 0x3A /* : */:
+            if let syntax = language?.colonBlockSyntax {
+                let line = text.substring(with: NSRange(location: lineStart, length: before + 1 - lineStart))
+                opensBlock = LineText.colonOpensBlock(in: line, syntax)
+            } else {
+                opensBlock = false
+            }
         default: opensBlock = false
         }
 
@@ -71,18 +77,24 @@ extension EditorTextView {
         outdentLines(sender)
     }
 
-    /// Columns from the start of the line to `offset`, with tabs expanded.
+    /// Columns from the start of the line to `offset`, with tabs expanded: one for each character.
     func visualColumn(at offset: Int) -> Int {
         let text = string as NSString
         let lineStart = text.lineRange(for: NSRange(location: min(offset, text.length), length: 0)).location
-        var column = 0
-        for index in lineStart..<min(offset, text.length) {
-            column += text.character(at: index) == 0x09 ? Self.tabWidth - column % Self.tabWidth : 1
-        }
-        return column
+        return LineText.column(of: offset, lineStart: lineStart, in: text, tabWidth: Self.tabWidth)
     }
 
     // MARK: Line commands
+
+    /// Line commands replace whole lines, which would cut through text an input method is still composing:
+    /// they beep instead.
+    private func canRunLineCommand() -> Bool {
+        guard !hasMarkedText() else {
+            NSSound.beep()
+            return false
+        }
+        return true
+    }
 
     @objc func indentLines(_ sender: Any?) {
         let unit = indentation.unitString
@@ -133,12 +145,17 @@ extension EditorTextView {
     }
 
     private func toggleBlockComment(open: String, close: String) {
+        var refused = false
         editSelectedLines(actionName: "Toggle Comment") { lines in
             let nonBlank = lines.filter { !$0.allSatisfy(\.isWhitespace) }
             guard !nonBlank.isEmpty else { return lines.map { _ in nil } }
             let isCommented = nonBlank.allSatisfy {
-                let body = Self.trimmingIndent($0).trimmingCharacters(in: .whitespaces)
-                return body.hasPrefix(open) && body.hasSuffix(close)
+                LineText.isBlockComment($0.trimmingCharacters(in: .whitespaces), open: open, close: close)
+            }
+            // Block comments don't nest: a closer already in a line would end the new comment early.
+            if !isCommented, nonBlank.contains(where: { $0.contains(close) }) {
+                refused = true
+                return lines.map { _ in nil }
             }
             return lines.map { line in
                 guard !line.allSatisfy(\.isWhitespace) else { return nil }
@@ -155,68 +172,73 @@ extension EditorTextView {
                 return LineEdit(column: start, remove: (body as NSString).length, insert: replacement)
             }
         }
+        if refused { NSSound.beep() }
     }
 
     @objc func moveLinesUp(_ sender: Any?) {
+        guard canRunLineCommand() else { return }
         let text = string as NSString
         let block = selectedLinesRange()
         guard block.location > 0 else { return NSSound.beep() }
         let previous = text.lineRange(for: NSRange(location: block.location - 1, length: 0))
-        let (blockBody, ownBreak) = Self.splitLineBreak(text.substring(with: block))
-        let (previousBody, previousOwnBreak) = Self.splitLineBreak(text.substring(with: previous))
+        let (blockBody, ownBreak) = LineText.splitLineBreak(text.substring(with: block))
+        let (previousBody, previousOwnBreak) = LineText.splitLineBreak(text.substring(with: previous))
         // The block is the last line, without a break: it takes the previous line's.
         let blockBreak = ownBreak.isEmpty ? previousOwnBreak : ownBreak
         let previousBreak = ownBreak.isEmpty ? "" : previousOwnBreak
         let replacement = blockBody + blockBreak + previousBody + previousBreak
         let selection = selectedRange()
-        applyEdit(in: NSRange(location: previous.location, length: previous.length + block.length),
-                  with: replacement, actionName: "Move Line Up")
-        setSelectedRange(NSRange(location: selection.location - previous.length, length: selection.length))
+        applyEdit(in: NSRange(location: previous.location, length: previous.length + block.length), with: replacement,
+                  selecting: NSRange(location: selection.location - previous.length, length: selection.length),
+                  actionName: "Move Line Up")
         scrollRangeToVisible(selectedRange())
     }
 
     @objc func moveLinesDown(_ sender: Any?) {
+        guard canRunLineCommand() else { return }
         let text = string as NSString
         let block = selectedLinesRange()
         let blockEnd = NSMaxRange(block)
         guard blockEnd < text.length else { return NSSound.beep() }
         let next = text.lineRange(for: NSRange(location: blockEnd, length: 0))
-        let (blockBody, ownBreak) = Self.splitLineBreak(text.substring(with: block))
-        let (nextBody, nextOwnBreak) = Self.splitLineBreak(text.substring(with: next))
+        let (blockBody, ownBreak) = LineText.splitLineBreak(text.substring(with: block))
+        let (nextBody, nextOwnBreak) = LineText.splitLineBreak(text.substring(with: next))
         // The next line is the last, without a break: it takes the block's.
         let nextBreak = nextOwnBreak.isEmpty ? ownBreak : nextOwnBreak
         let blockBreak = nextOwnBreak.isEmpty ? "" : ownBreak
         let moved = nextBody + nextBreak
         let replacement = moved + blockBody + blockBreak
         let selection = selectedRange()
-        applyEdit(in: NSRange(location: block.location, length: block.length + next.length),
-                  with: replacement, actionName: "Move Line Down")
-        setSelectedRange(NSRange(location: selection.location + (moved as NSString).length, length: selection.length))
+        applyEdit(in: NSRange(location: block.location, length: block.length + next.length), with: replacement,
+                  selecting: NSRange(location: selection.location + (moved as NSString).length, length: selection.length),
+                  actionName: "Move Line Down")
         scrollRangeToVisible(selectedRange())
     }
 
     @objc func duplicateLinesDown(_ sender: Any?) {
+        guard canRunLineCommand() else { return }
         let text = string as NSString
         let block = selectedLinesRange()
-        let (body, lineBreak) = Self.splitLineBreak(text.substring(with: block))
+        let (body, lineBreak) = LineText.splitLineBreak(text.substring(with: block))
         // After the block; a last line without a break gets one first.
         let insertion = lineBreak.isEmpty ? lineEnding + body : body + lineBreak
         let selection = selectedRange()
-        applyEdit(in: NSRange(location: NSMaxRange(block), length: 0), with: insertion, actionName: "Duplicate Line")
         let shift = lineBreak.isEmpty ? (lineEnding as NSString).length + (body as NSString).length : block.length
-        setSelectedRange(NSRange(location: selection.location + shift, length: selection.length))
+        applyEdit(in: NSRange(location: NSMaxRange(block), length: 0), with: insertion,
+                  selecting: NSRange(location: selection.location + shift, length: selection.length),
+                  actionName: "Duplicate Line")
         scrollRangeToVisible(selectedRange())
     }
 
     @objc func duplicateLinesUp(_ sender: Any?) {
+        guard canRunLineCommand() else { return }
         let text = string as NSString
         let block = selectedLinesRange()
-        let (body, lineBreak) = Self.splitLineBreak(text.substring(with: block))
+        let (body, lineBreak) = LineText.splitLineBreak(text.substring(with: block))
         let selection = selectedRange()
-        applyEdit(in: NSRange(location: block.location, length: 0),
-                  with: body + (lineBreak.isEmpty ? lineEnding : lineBreak), actionName: "Duplicate Line")
         // The selection stays on the upper copy.
-        setSelectedRange(selection)
+        applyEdit(in: NSRange(location: block.location, length: 0),
+                  with: body + (lineBreak.isEmpty ? lineEnding : lineBreak), selecting: selection, actionName: "Duplicate Line")
     }
 
     // MARK: Go to line
@@ -277,7 +299,7 @@ extension EditorTextView {
         let text = string as NSString
         var selection = selectedRange()
         if selection.length > 0, NSMaxRange(selection) <= text.length,
-           Self.isLineBreak(text.character(at: NSMaxRange(selection) - 1)) {
+           LineText.isLineBreak(text.character(at: NSMaxRange(selection) - 1)) {
             selection.length -= 1
         }
         return text.lineRange(for: selection)
@@ -287,6 +309,7 @@ extension EditorTextView {
     /// (without its break) and returns one change per line, or `nil` to leave it.
     /// The selection follows the changes.
     private func editSelectedLines(actionName: String, _ transform: ([String]) -> [LineEdit?]) {
+        guard canRunLineCommand() else { return }
         let text = string as NSString
         let block = selectedLinesRange()
 
@@ -337,24 +360,82 @@ extension EditorTextView {
         let start = map(selection.location, isSelectionStart: true)
         let end = selection.length > 0 ? map(NSMaxRange(selection), isSelectionStart: false) : start
 
-        applyEdit(in: block, with: replacement, actionName: actionName)
-        setSelectedRange(NSRange(location: start, length: max(0, end - start)))
+        applyEdit(in: block, with: replacement, selecting: NSRange(location: start, length: max(0, end - start)),
+                  actionName: actionName)
     }
 
-    /// One undoable replacement.
-    func applyEdit(in range: NSRange, with replacement: String, actionName: String) {
+    /// One undoable replacement that leaves `selection` selected. Undo puts back the selection from before the
+    /// edit, and redo the one after it, where the text view would select the text it put back.
+    func applyEdit(in range: NSRange, with replacement: String, selecting selection: NSRange, actionName: String) {
         guard shouldChangeText(in: range, replacementString: replacement) else { return }
-        replaceCharacters(in: range, with: replacement)
-        didChangeText()
+        makeEdit(actionName: actionName) {
+            replaceCharacters(in: range, with: replacement)
+            didChangeText()
+            setSelectedRange(selection)
+        }
+    }
+
+    /// Replaces each of `ranges`, which are in order and don't overlap, in one undoable step (Replace in Project).
+    /// The selection stays on the text it was on.
+    func applyEdits(in ranges: [NSRange], with replacement: String, actionName: String) {
+        guard !ranges.isEmpty else { return }
+        let growth = (replacement as NSString).length
+        func moved(_ position: Int) -> Int {
+            var shift = 0
+            for range in ranges where range.location < position {
+                // From inside a replaced range, to the end of what replaced it.
+                if position < NSMaxRange(range) { return range.location + shift + growth }
+                shift += growth - range.length
+            }
+            return position + shift
+        }
+        let selection = selectedRange()
+        let start = moved(selection.location)
+        let end = moved(NSMaxRange(selection))
+
+        guard shouldChangeText(inRanges: ranges.map { NSValue(range: $0) },
+                               replacementStrings: ranges.map { _ in replacement }) else { return }
+        makeEdit(actionName: actionName) {
+            textStorage?.beginEditing()
+            for range in ranges.reversed() {
+                replaceCharacters(in: range, with: replacement)
+            }
+            textStorage?.endEditing()
+            didChangeText()
+            setSelectedRange(NSRange(location: start, length: max(0, end - start)))
+        }
+    }
+
+    /// Runs `edit`, a change `shouldChangeText` has allowed, as its own undo step that keeps the selection: undo
+    /// puts back the selection from before `edit`, and redo the one `edit` leaves, where the text view would select
+    /// the text it put back.
+    func makeEdit(actionName: String, _ edit: () -> Void) {
+        // Run last when undoing, so the selection comes back after the text does.
+        registerSelectionUndo(setting: selectedRange(), thenRegistering: nil)
+        breakUndoCoalescing()
+        edit()
+        // Run last when redoing.
+        registerSelectionUndo(setting: nil, thenRegistering: selectedRange())
         undoManager?.setActionName(actionName)
+    }
+
+    /// An undo step that selects `setting`, if given, and registers the opposite step, which selects
+    /// `thenRegistering`: `registerCaretUndo` for the one selection.
+    private func registerSelectionUndo(setting: NSRange?, thenRegistering next: NSRange?) {
+        undoManager?.registerUndo(withTarget: self) { view in
+            view.registerSelectionUndo(setting: next, thenRegistering: setting)
+            guard let setting else { return }
+            // Once the undo is through: the text view selects what it changed after the step's other actions run.
+            DispatchQueue.main.async {
+                let length = (view.string as NSString).length
+                let location = min(setting.location, length)
+                view.setSelectedRange(NSRange(location: location, length: min(setting.length, length - location)))
+            }
+        }
     }
 
     private static func isIndentCharacter(_ character: unichar) -> Bool {
         character == 0x20 || character == 0x09
-    }
-
-    private static func isLineBreak(_ character: unichar) -> Bool {
-        character == 0x0A || character == 0x0D
     }
 
     private static func closer(for opener: unichar) -> unichar? {
@@ -373,22 +454,5 @@ extension EditorTextView {
 
     private static func trimmingIndent(_ line: String) -> String {
         (line as NSString).substring(from: indentLength(line))
-    }
-
-    /// Splits off the line's own terminator, any of the ones `lineRange` ends a line at: `\r\n`, `\n`, `\r`,
-    /// U+0085, U+2028 and U+2029.
-    private static func splitLineBreak(_ line: String) -> (body: String, lineBreak: String) {
-        let text = line as NSString
-        let length = text.length
-        guard length > 0 else { return (line, "") }
-        switch text.character(at: length - 1) {
-        case 0x0A:
-            let size = length > 1 && text.character(at: length - 2) == 0x0D ? 2 : 1
-            return (text.substring(to: length - size), text.substring(from: length - size))
-        case 0x0D, 0x85, 0x2028, 0x2029:
-            return (text.substring(to: length - 1), text.substring(from: length - 1))
-        default:
-            return (line, "")
-        }
     }
 }

@@ -12,7 +12,7 @@ struct PaletteCommand: Identifiable {
 
 /// The command palette (⇧⌘P): every enabled command of the menu bar, searchable, with its shortcut, so it is
 /// also the list of Based's shortcuts. It reads the menu bar each time it opens, so new commands appear in it
-/// with no list to keep.
+/// with no list to keep. The commands run from it lately come first (frecency, `StoredUsageHistory.commands`).
 @Observable
 final class CommandPaletteModel {
     var query = "" {
@@ -21,13 +21,19 @@ final class CommandPaletteModel {
     }
     private(set) var results: [PaletteCommand] = []
     var selectedIndex = 0
+    /// The commands at the top of the empty list because they were run lately.
+    private(set) var recentIDs: Set<Int> = []
     @ObservationIgnored private var commands: [PaletteCommand] = []
+    @ObservationIgnored private var history = StoredUsageHistory.commands.read()
+    /// At most this many recent commands head the empty list.
+    static let recentLimit = 8
 
     var selectedCommand: PaletteCommand? {
         results.indices.contains(selectedIndex) ? results[selectedIndex] : nil
     }
 
     func prepare() {
+        history = StoredUsageHistory.commands.read()
         commands = []
         if let menu = NSApp.mainMenu {
             // The app menu (Based) comes first; its title in the bar is the app's name.
@@ -56,22 +62,35 @@ final class CommandPaletteModel {
 
     static let ownTitle = "Command Palette…"
 
-    /// Every word of the query, in any order, somewhere in the title; titles that start a word with the
-    /// first one come first.
+    static func noteRun(_ command: PaletteCommand) {
+        StoredUsageHistory.commands.change { $0.noteUse(of: command.title) }
+    }
+
+    /// With no query: the last command run, then the others run lately by frecency, then the menu bar in order.
+    /// With one: every word of the query, in any order, somewhere in the title; titles that start a word with the
+    /// first one come first, and among those the ones run more lately.
     private func filter() {
         let words = query.lowercased().split(separator: " ").map(String.init)
+        recentIDs = []
         if words.isEmpty {
-            results = commands
+            let byTitle = Dictionary(commands.map { ($0.title, $0) }, uniquingKeysWith: { first, _ in first })
+            let recent = history.recentKeys(where: { byTitle[$0] != nil }).prefix(Self.recentLimit).compactMap { byTitle[$0] }
+            recentIDs = Set(recent.map(\.id))
+            results = recent + commands.filter { !recentIDs.contains($0.id) }
         } else {
             let matching = commands.filter { command in
                 let title = command.title.lowercased()
                 return words.allSatisfy { title.contains($0) }
             }
             let first = words[0]
+            let now = Date.now
+            let weights = Dictionary(matching.map { ($0.id, history.weight(of: $0.title, at: now)) }, uniquingKeysWith: { a, _ in a })
             results = matching.sorted { lhs, rhs in
                 let l = Self.startsWord(lhs.title.lowercased(), with: first)
                 let r = Self.startsWord(rhs.title.lowercased(), with: first)
-                return l != r ? l : lhs.id < rhs.id
+                if l != r { return l }
+                if weights[lhs.id] != weights[rhs.id] { return weights[lhs.id]! > weights[rhs.id]! }
+                return lhs.id < rhs.id
             }
         }
         selectedIndex = 0
@@ -191,6 +210,11 @@ private struct CommandPalettePanel: View {
             Text(command.title)
                 .lineLimit(1)
             Spacer(minLength: 8)
+            if model.recentIDs.contains(command.id) {
+                Text("recently used")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
             Text(command.shortcut)
                 .font(.callout.monospaced())
                 .foregroundStyle(.secondary)

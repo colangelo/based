@@ -368,7 +368,7 @@ extension TerminalView {
         window?.makeFirstResponder(self)
         // A ⌘ click on a link follows it, whoever has the mouse: programs aren't
         // told about ⌘ in any case.
-        if event.modifierFlags.contains(.command), let link = link(at: convert(event.locationInWindow, from: nil)) {
+        if event.modifierFlags.contains(.command), let link = clickedLink(at: convert(event.locationInWindow, from: nil)) {
             pressedLink = link
         } else if programTakesMouse(event) {
             pressedMouseButtons |= 1
@@ -392,7 +392,10 @@ extension TerminalView {
     override func mouseUp(with event: NSEvent) {
         if let link = pressedLink {
             pressedLink = nil
-            if self.link(at: convert(event.locationInWindow, from: nil)) == link { open(link) }
+            // Let go on the cells it went down on, which the click doesn't look for again.
+            let point = convert(event.locationInWindow, from: nil)
+            let cell = cell(at: point)
+            if bounds.contains(point), link.contains(column: cell.column, row: cell.row) { open(link) }
         } else if pressedMouseButtons & 1 != 0 {
             pressedMouseButtons &= ~1
             sendMouse(GHOSTTY_MOUSE_ACTION_RELEASE, button: GHOSTTY_MOUSE_BUTTON_LEFT, event: event)
@@ -705,19 +708,9 @@ extension TerminalView: NSUserInterfaceValidations {
     /// Text from a pasteboard: copied files and folders paste as their paths.
     private static func pasteableText(from pasteboard: NSPasteboard) -> String? {
         if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
-            return urls.map { shellEscaped($0.path) }.joined(separator: " ")
+            return urls.map { ShellQuoting.escaped($0.path) }.joined(separator: " ")
         }
         return pasteboard.string(forType: .string)
-    }
-
-    /// A path as it's typed at a shell prompt, with a backslash before each
-    /// character the shell would otherwise read as its own.
-    private static func shellEscaped(_ path: String) -> String {
-        let plain = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "/._-+:@%,=~"))
-        return path.unicodeScalars.reduce(into: "") { escaped, scalar in
-            if !plain.contains(scalar) { escaped.append("\\") }
-            escaped.unicodeScalars.append(scalar)
-        }
     }
 
     private func pasteText(_ text: String) {
@@ -726,8 +719,12 @@ extension TerminalView: NSUserInterfaceValidations {
         // A program that hasn't asked for pastes to be marked as such (a shell at
         // its prompt has) can't tell pasted lines from typed ones, and runs each.
         let alert = NSAlert()
-        alert.messageText = "Paste text with several lines?"
-        alert.informativeText = "Each line is run as it’s pasted, as if you had typed it and pressed Return."
+        alert.messageText = "Paste text that could run commands?"
+        // What will be typed, since the user can't see it otherwise (#103).
+        let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        var preview = lines.prefix(3).map { ShellQuoting.visible(String($0.prefix(120))) }.joined(separator: "\n")
+        if lines.count > 3 { preview += "\n… and \(lines.count - 3) more lines" }
+        alert.informativeText = "It is typed into the terminal as it is, and a line break runs the line before it, as if you had pressed Return.\n\n\(preview)"
         alert.addButton(withTitle: "Paste")
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { [weak self] response in

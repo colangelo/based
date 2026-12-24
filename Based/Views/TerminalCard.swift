@@ -49,7 +49,7 @@ struct TerminalCard: View {
             .buttonStyle(.titleBarIcon)
             .help(KeybindSettings.shared.help("New Terminal", for: .newTerminal))
             Button {
-                workspace.closeTerminal()
+                workspace.requestCloseTerminal()
             } label: {
                 Image(systemName: "trash")
             }
@@ -122,7 +122,7 @@ private struct TerminalTabBar: View {
                             session: terminal,
                             isSelected: terminal === workspace.terminal,
                             select: { workspace.selectTerminal(terminal) },
-                            close: { workspace.closeTerminal(terminal) },
+                            close: { workspace.requestCloseTerminal(terminal) },
                             drag: { handleDrag($0, of: terminal, proxy: proxy) }
                         )
                         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tabWidths[terminal.id] = $0 }
@@ -160,7 +160,7 @@ private struct TerminalTabBar: View {
             .background(
                 MiddleClickClosesTab(tab: tab(at:)) { id in
                     if let terminal = workspace.terminals.first(where: { $0.id == id }) {
-                        workspace.closeTerminal(terminal)
+                        workspace.requestCloseTerminal(terminal)
                     }
                 }
             )

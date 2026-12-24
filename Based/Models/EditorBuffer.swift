@@ -34,7 +34,11 @@ final class EditorBuffer: Identifiable {
 
     /// The text differs from the file as Based last read or wrote it. Undoing back to
     /// that text clears it again.
-    private(set) var isDirty = false
+    private(set) var isDirty = false {
+        didSet { if isDirty, !oldValue { onEdit?() } }
+    }
+    /// Called when a file without unsaved edits gets some.
+    @ObservationIgnored var onEdit: (() -> Void)?
     /// The text as Based last read or wrote it, to compare edits against.
     @ObservationIgnored private var savedText: NSString = ""
     /// The file was deleted or moved away after it was opened. The tab keeps its
@@ -69,6 +73,9 @@ final class EditorBuffer: Identifiable {
     /// `nil` for every other kind of file.
     private(set) var previewFormat: PreviewFormat?
     private(set) var isShowingPreview = false
+    /// No pane has shown the file yet; when one does, it's in the view last chosen
+    /// for its format in the window.
+    @ObservationIgnored var awaitsPreferredView = false
     /// Created the first time the preview is shown, then kept with the tab.
     @ObservationIgnored private(set) var preview: DocumentPreview?
     /// The file's changes since the last commit are shown in place of the editor
@@ -411,6 +418,14 @@ final class EditorBuffer: Identifiable {
         let attributes = Self.attributes(of: url)
         let size = Int64(attributes?.size ?? 0)
 
+        // A device or a FIFO reports no size, and reading one may never end (`/dev/zero`)
+        // or wait for a writer forever, on the main thread (#103).
+        if let type = attributes?.type, type != .typeRegular {
+            encoding = .utf8
+            content = .unreadable("“\(url.lastPathComponent)” isn’t a regular file.")
+            return
+        }
+
         // Played from disk as it goes, so a video has no size limit.
         if Self.isVideo(url) {
             encoding = .utf8
@@ -452,14 +467,14 @@ final class EditorBuffer: Identifiable {
         }
         diskSnapshot = attributes.map { DiskSnapshot(attributes: $0, digest: Self.digest(of: data)) }
 
-        guard !Self.looksBinary(data), let (text, encoding) = Self.decode(data) else {
+        guard !TextFile.looksBinary(data), let (text, encoding) = TextFile.decode(data) else {
             content = .binary
             encoding = .utf8
             return
         }
 
         self.encoding = encoding
-        hasByteOrderMark = Self.startsWithByteOrderMark(data, encoding: encoding)
+        hasByteOrderMark = TextFile.hasByteOrderMark(data, encoding: encoding)
         savedText = text as NSString
         let controller = TextController(text: text, language: SyntaxLanguage(url: url))
         content = .text(controller)
@@ -541,24 +556,30 @@ final class EditorBuffer: Identifiable {
     }
 
     /// Switches between source and preview, keeping roughly the same place in the
-    /// document.
-    func setShowingPreview(_ show: Bool) {
+    /// document. Without `keepingPlace` the editor comes back where it was: it's
+    /// about to go somewhere else.
+    func setShowingPreview(_ show: Bool, keepingPlace: Bool = true) {
         // The changes cover both the source and the preview.
         hideChanges()
         guard let format = previewFormat, let controller = textController, show != isShowingPreview else { return }
         if show {
             let preview = self.preview ?? makePreview(for: controller, format: format)
             self.preview = preview
-            preview.show(controller.textView.string, line: controller.topVisibleLine())
+            // The saved line: a file can open in its preview, its editor not shown yet.
+            preview.show(controller.textView.string, line: controller.savedTopLine)
             isShowingPreview = true
         } else if format == .html {
             // A page has no source lines to match, so the editor stays where it was.
             isShowingPreview = false
             preview?.unloadPage()
+        } else if !keepingPlace {
+            isShowingPreview = false
         } else {
             preview?.topVisibleLine { [weak self] line in
+                // Gone to once the editor is back in the card, in place of any line
+                // it still had to go to.
+                controller.restorePosition(cursor: nil, topLine: line)
                 self?.isShowingPreview = false
-                DispatchQueue.main.async { controller.scroll(toLine: line) }
             }
         }
     }
@@ -691,8 +712,9 @@ final class EditorBuffer: Identifiable {
         let replacement = ConflictMarkers.resolution(of: regions[index], in: text, taking: choice)
         // Not as typing, which it would be joined with: an edit made in the
         // conflict just before would be undone along with this.
-        controller.textView.applyEdit(in: regions[index].whole, with: replacement, actionName: "Resolve Conflict")
-        controller.textView.setSelectedRange(NSRange(location: regions[index].whole.location, length: 0))
+        controller.textView.applyEdit(in: regions[index].whole, with: replacement,
+                                      selecting: NSRange(location: regions[index].whole.location, length: 0),
+                                      actionName: "Resolve Conflict")
         showConflict(offsetBy: 0)
     }
 
@@ -709,8 +731,30 @@ final class EditorBuffer: Identifiable {
         // it's the one that was found: stepping from the one before lands on it.
         if offset > 0, regions[index].whole.location > cursor || NSMaxRange(regions[index].whole) <= cursor { index -= 1 }
         index = (index + offset + regions.count) % regions.count
-        let first = text.lineRange(for: NSRange(location: regions[index].whole.location, length: 0))
-        controller.reveal(NSRange(location: first.location, length: max(first.length - 1, 0)))
+        var lineStart = 0, lineEnd = 0, contentsEnd = 0
+        text.getLineStart(&lineStart, end: &lineEnd, contentsEnd: &contentsEnd,
+                          for: NSRange(location: regions[index].whole.location, length: 0))
+        // Without the line break, which in a CRLF file is two characters: typing must not leave half of one.
+        controller.reveal(NSRange(location: lineStart, length: contentsEnd - lineStart))
+    }
+
+    // MARK: Replace in Project
+
+    /// Replaces everything `request` finds in the text, as one undoable edit that is left unsaved. Returns where
+    /// the matches were.
+    func replaceAll(_ request: ProjectReplace.Request) -> [NSRange] {
+        guard let textView = textController?.textView else { return [] }
+        let ranges = request.ranges(in: textView.string as NSString)
+        textView.applyEdits(in: ranges, with: request.replacement, actionName: "Replace All")
+        return ranges
+    }
+
+    /// Replaces the match at `range`, if it's still there: the text may have been edited since it was searched.
+    func replaceMatch(at range: NSRange, _ request: ProjectReplace.Request) -> Bool {
+        guard let textView = textController?.textView,
+              request.query.matches(at: range, in: textView.string as NSString) else { return false }
+        textView.applyEdits(in: [range], with: request.replacement, actionName: "Replace")
+        return true
     }
 
     // MARK: Blame
@@ -888,10 +932,10 @@ final class EditorBuffer: Identifiable {
     }
 
     private func revert(to data: Data) {
-        guard let controller = textController, !Self.looksBinary(data),
-              let (text, newEncoding) = Self.decode(data) else { return }
+        guard let controller = textController, !TextFile.looksBinary(data),
+              let (text, newEncoding) = TextFile.decode(data) else { return }
         encoding = newEncoding
-        hasByteOrderMark = Self.startsWithByteOrderMark(data, encoding: newEncoding)
+        hasByteOrderMark = TextFile.hasByteOrderMark(data, encoding: newEncoding)
         controller.replaceText(with: text)
         diskSnapshot = Self.attributes(of: url).map { DiskSnapshot(attributes: $0, digest: Self.digest(of: data)) }
         savedText = text as NSString
@@ -925,6 +969,7 @@ final class EditorBuffer: Identifiable {
     struct FileAttributes {
         let modificationDate: Date?
         let size: Int?
+        let type: FileAttributeType?
     }
 
     /// The file's own date and size; for a symlink, its target's, so edits made
@@ -936,7 +981,8 @@ final class EditorBuffer: Identifiable {
         }
         return FileAttributes(
             modificationDate: attributes[.modificationDate] as? Date,
-            size: (attributes[.size] as? NSNumber)?.intValue
+            size: (attributes[.size] as? NSNumber)?.intValue,
+            type: attributes[.type] as? FileAttributeType
         )
     }
 
@@ -995,41 +1041,14 @@ final class EditorBuffer: Identifiable {
             guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
             defer { try? handle.close() }
             guard let head = try? handle.read(upToCount: 8192) else { return false }
-            return looksBinary(head)
+            return TextFile.looksBinary(head)
         }
         return true
     }
 
-    private static func looksBinary(_ data: Data) -> Bool {
-        data.prefix(8192).contains(0)
-    }
-
-    private static let utf8ByteOrderMark = Data([0xEF, 0xBB, 0xBF])
-
-    private static func startsWithByteOrderMark(_ data: Data, encoding: String.Encoding) -> Bool {
-        encoding == .utf8 && data.starts(with: utf8ByteOrderMark)
-    }
-
     /// The text as the file's bytes: in its encoding, with its byte order mark if it had one.
     private func encoded(_ text: String) -> Data? {
-        guard let data = text.data(using: encoding) else { return nil }
-        return hasByteOrderMark ? Self.utf8ByteOrderMark + data : data
-    }
-
-    private static func decode(_ data: Data) -> (String, String.Encoding)? {
-        if let text = String(data: data, encoding: .utf8) {
-            return (text, .utf8)
-        }
-        var converted: NSString?
-        var usedLossy: ObjCBool = false
-        let raw = NSString.stringEncoding(
-            for: data,
-            encodingOptions: [.allowLossyKey: false],
-            convertedString: &converted,
-            usedLossyConversion: &usedLossy
-        )
-        guard raw != 0, let converted else { return nil }
-        return (converted as String, String.Encoding(rawValue: raw))
+        TextFile.encode(text, as: encoding, byteOrderMark: hasByteOrderMark)
     }
 }
 

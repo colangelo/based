@@ -59,6 +59,8 @@ final class WorkspaceModel {
     /// request so the tree scrolls even when the same file is revealed twice.
     private(set) var revealedURL: URL?
     private(set) var revealCount = 0
+    /// The row the keys passed over in the tree, for a click on it.
+    @ObservationIgnored private var treeSelection = TreeSelection()
     var isSidebarVisible = true
     /// This window's sidebar width, saved with the project's session. A new window starts at the width last set in
     /// any window (`WorkspaceLayout.lastSidebarWidthKey`).
@@ -67,6 +69,7 @@ final class WorkspaceModel {
     }
     /// What the sidebar shows: the file tree, Find in Project or the changed files.
     var sidebarMode: SidebarMode = .explorer
+    private var isSearchShown: Bool { isSidebarVisible && sidebarMode == .search }
     let search: ProjectSearchModel
     /// The project's git status: the badges on the tree's rows and the Changes list.
     let git: GitModel
@@ -79,9 +82,14 @@ final class WorkspaceModel {
     }
     /// Project-relative paths the filtered tree shows; `nil` when not filtering.
     private(set) var treeFilterResult: TreeFilter.Result?
+    /// The project folder was moved or deleted since it was opened, so the tree is empty. The window stays
+    /// open, and the tree comes back if the folder does.
+    private(set) var isRootMissing = false
     /// Where in the sidebar the keyboard should go next (⌥⌘J, ⇧⌘F, ⇧⌘E).
     enum SidebarFocus {
         case filter, search, tree
+        /// Find in Project's Replace field.
+        case replace
         /// Source Control's commit message.
         case commit
         /// Source Control's list of changes, stashes and history.
@@ -92,7 +100,7 @@ final class WorkspaceModel {
     /// Kept until its view takes it: with the sidebar hidden, or in the other mode, the view
     /// does not exist yet when the shortcut asks, so it takes the request when it appears.
     @ObservationIgnored private var pendingSidebarFocus: SidebarFocus?
-    @ObservationIgnored private var treeFilterItems: [QuickOpenItem]?
+    @ObservationIgnored private var treeFilterItems: ProjectFileIndex.Listing?
     @ObservationIgnored private var treeFilterTask: Task<Void, Never>?
     private(set) var isQuickOpenVisible = false
     private(set) var isCommandPaletteVisible = false
@@ -126,6 +134,7 @@ final class WorkspaceModel {
             scheduleSessionSave()
             // A pane that lost a file's tab has no more use for its editor on it.
             for (url, buffer) in buffers { buffer.keepEditors(in: panes(holding: url)) }
+            showPreferredViews()
         }
     }
     /// The pane that menu commands act on and files open in: the one last clicked
@@ -197,6 +206,16 @@ final class WorkspaceModel {
         buffers.values.contains { $0.needsSaving }
     }
 
+    /// A terminal has a program running in front of its shell, which closing the window or quitting would end (#103).
+    var hasRunningTerminalJob: Bool {
+        terminals.contains { $0.hasRunningJob }
+    }
+
+    /// Closing the window or quitting has something to ask about: unsaved files or running terminal programs.
+    var needsClosingConfirmation: Bool {
+        hasUnsavedChanges || hasRunningTerminalJob
+    }
+
     /// A scratch window's model (see `Kind.scratch`): one empty untitled tab, the sidebar hidden.
     static func scratch() -> WorkspaceModel {
         let root = FileManager.default.temporaryDirectory
@@ -231,8 +250,8 @@ final class WorkspaceModel {
         }
         // Keep the tree and open files in step with changes made by other apps.
         if kind != .scratch {
-            watcher = ProjectWatcher(url: rootURL) { [weak self] in
-                self?.refresh()
+            watcher = ProjectWatcher(url: rootURL) { [weak self] change in
+                self?.filesChanged(change)
             } onGitChange: { [weak self] in
                 self?.git.refresh()
             }
@@ -266,6 +285,7 @@ final class WorkspaceModel {
             NotificationCenter.default.removeObserver(terminationObserver)
             self.terminationObserver = nil
         }
+        replaceTask?.cancel()
         watcher?.stop()
         watcher = nil
         git.stop()
@@ -280,12 +300,62 @@ final class WorkspaceModel {
 
     // MARK: Explorer
 
-    func handleSelectionChange() {
-        guard let url = selection else { return }
-        if url.hasDirectoryPath {
+    /// What moved the tree's selection.
+    enum SelectionSource {
+        /// ↑ / ↓ or typing a name in the list, ⌃N / ⌃P, or ↑ / ↓ in the Filter field.
+        case keyboard
+        case click
+        /// Not the list itself: another tab was selected, or a file revealed.
+        case elsewhere
+    }
+
+    func handleSelectionChange(from source: SelectionSource) {
+        guard let url = selection else {
+            treeSelection.reset()
+            return
+        }
+        // A key that changed the selection from outside the tree (a tab chosen, a file revealed) asked for nothing
+        // in it.
+        if source == .elsewhere, EditorFocus.isKeyboardEvent {
+            treeSelection.reset()
+            return
+        }
+        switch treeSelection.select(
+            url, withKeyboard: source == .keyboard, previewsFiles: EditorSettings.shared.previewsFilesWithArrowKeys
+        ) {
+        case .toggleFolder:
             if let node = node(for: url) { toggleExpansion(of: node) }
-        } else {
-            open(url)
+        case .openFile:
+            // The selection following the active tab isn't a request for the file.
+            if source != .elsewhere || url != activeTab { open(url) }
+        case .showFile:
+            open(url, isPassing: true)
+        case nil:
+            break
+        }
+    }
+
+    /// A click on a row of the tree. Most only select it; on the row the keys went to, which is selected already,
+    /// it does what selecting it with a click does.
+    func treeRowWasClicked(_ url: URL) {
+        guard selection == url else { return }
+        keepTab(url, in: focusedPane)
+        guard treeSelection.passedRow == url else { return }
+        let node = url.hasDirectoryPath ? node(for: url) : nil
+        let wasExpanded = node?.isExpanded
+        // Once the click has been through the list: on the folder's chevron, it has toggled the folder by then.
+        DispatchQueue.main.async { [self] in
+            guard selection == url else { return }
+            switch treeSelection.click(url) {
+            case .toggleFolder:
+                if let node, node.isExpanded == wasExpanded { toggleExpansion(of: node) }
+            case .openFile:
+                open(url)
+                // A file the keys showed already: no new editor appears to take the keyboard.
+                focusEditor()
+            case .showFile, nil:
+                break
+            }
         }
     }
 
@@ -306,6 +376,7 @@ final class WorkspaceModel {
         // until a click: it goes back to what the focused pane shows.
         let hadKeyboard = isSidebarVisible && isSidebarFocused
         withAnimation(.snappy) { isSidebarVisible.toggle() }
+        if isSearchShown { search.refreshIfStale() }
         // A scratch window's sidebar is one button, Open Folder: the keyboard goes to it.
         if isScratch, isSidebarVisible { requestSidebarFocus(.tree) }
         if hadKeyboard { focusPaneContent() }
@@ -402,6 +473,22 @@ final class WorkspaceModel {
         tabs(in: focusedPane).count > 1 || (terminals.count > 1 && isTerminalVisible && terminal?.isFocused == true)
     }
 
+    /// The user closes a terminal (a key, the trash button, a tab's close): asks first, in a sheet, when a program
+    /// is running in it, since the shell's end hangs up on it (a build, `ssh`, a REPL) (#103).
+    func requestCloseTerminal(_ closing: TerminalSession? = nil) {
+        guard let closing = closing ?? terminal else { return }
+        guard closing.hasRunningJob, let window else { return closeTerminal(closing) }
+        let alert = NSAlert()
+        alert.messageText = "Close “\(closing.name)” and end the program running in it?"
+        alert.informativeText = "The program is stopped, and what it has not saved is lost."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Close Terminal")
+        alert.beginSheetModal(for: window) { [weak self, weak closing] response in
+            guard response == .alertSecondButtonReturn, let closing else { return }
+            self?.closeTerminal(closing)
+        }
+    }
+
     /// Ends a terminal's shell and closes its tab: the one that's showing, unless
     /// another is named. Its neighbor takes its place; without one the card goes,
     /// and the next ⌃` starts a new shell.
@@ -444,7 +531,7 @@ final class WorkspaceModel {
         }
         // Links to files open here, like Quick Open's results.
         terminal.onOpenFile = { [weak self] url, line in
-            self?.open(url)
+            self?.open(url, preferSource: line != nil)
             self?.reveal(url)
             if let line { self?.goToLine(line) }
         }
@@ -556,7 +643,7 @@ final class WorkspaceModel {
         let url = url(forRelativePath: change.path)
         // A submodule is listed as a whole; there is no file to compare.
         if Self.isDirectory(url) { return }
-        open(url)
+        open(url, preferSource: true)
         // A conflict is settled in the editor, where the conflict bar is, so
         // that's what selecting it shows: the text with git's markers.
         if change.status == .conflicted {
@@ -824,6 +911,12 @@ final class WorkspaceModel {
         !buffer.isUntitled && git.snapshot?.files[relativePath(of: buffer.url)] == .conflicted
     }
 
+    /// The same, going by the markers in the text until git has answered: a session
+    /// is restored before it has.
+    private func mayBeConflicted(_ buffer: EditorBuffer) -> Bool {
+        git.snapshot == nil ? !buffer.conflicts.isEmpty : isConflicted(buffer)
+    }
+
     // MARK: Branches
 
     /// From the branch picker: asks, then deletes a local branch.
@@ -1043,7 +1136,7 @@ final class WorkspaceModel {
     func openChanges(_ file: GitCommitFile, in commit: GitCommit) {
         let url = url(forRelativePath: file.path)
         if Self.isDirectory(url) { return }
-        open(url)
+        open(url, preferSource: true)
         buffers[url]?.setAuxiliaryPane(focusedPane)
         buffers[url]?.showChanges(
             path: file.path, status: file.status, originalPath: file.originalPath, commit: commit
@@ -1057,22 +1150,140 @@ final class WorkspaceModel {
     }
 
 
-    /// Find in Project: shows the search sidebar and focuses its field.
-    func showSearch() {
+    /// Find in Project: shows the search sidebar and focuses its field (or the Replace field).
+    func showSearch(focusing focus: SidebarFocus = .search) {
         guard !isScratch else { return }
         if !isSidebarVisible { toggleSidebar() }
         sidebarMode = .search
-        requestSidebarFocus(.search)
+        search.refreshIfStale()
+        requestSidebarFocus(focus)
     }
 
     /// Opens a search result with the match selected.
     func openSearchMatch(_ url: URL, range: NSRange) {
-        open(url)
+        open(url, preferSource: true)
         guard let buffer = buffers[url] else { return }
         showText(of: buffer)
         // Once the editor for the file is in the window.
         DispatchQueue.main.async {
             buffer.textController?.reveal(range)
+        }
+    }
+
+    // MARK: Replace in Project
+
+    @ObservationIgnored private var replaceTask: Task<Void, Never>?
+
+    /// Shows Find in Project with its Replace field, and focuses what's missing: something to search for comes
+    /// first.
+    func showReplace() {
+        guard !isScratch else { return }
+        search.showsReplace = true
+        showSearch(focusing: search.query.isEmpty ? .search : .replace)
+    }
+
+    /// Replaces one match from the search results, in its file's editor, where it can be undone. The file is
+    /// opened if it isn't yet, as it is by selecting the match.
+    func replaceSearchMatch(_ match: SearchMatch, in url: URL) {
+        guard let request = search.replaceListedRequest else { return }
+        guard let buffer = openForReplacing(url), buffer.replaceMatch(at: match.range, request) else {
+            // The file has changed since it was searched: look again.
+            NSSound.beep()
+            search.refresh()
+            return
+        }
+        search.removeReplaced(match, in: url)
+        showReplacement(request, at: match.range, in: url)
+        search.refresh()
+    }
+
+    /// Replaces every match in one file, in its editor too.
+    func replaceSearchMatches(in url: URL) {
+        guard let request = search.replaceListedRequest else { return }
+        if let first = openForReplacing(url)?.replaceAll(request).first {
+            showReplacement(request, at: first, in: url)
+        } else {
+            NSSound.beep()
+        }
+        search.refresh()
+    }
+
+    /// Opens a file's text, not its preview, to replace in.
+    private func openForReplacing(_ url: URL) -> EditorBuffer? {
+        open(url)
+        guard let buffer = buffers[url] else { return nil }
+        showText(of: buffer)
+        return buffer
+    }
+
+    /// Selects what a match was replaced with. The editor takes the keyboard, so ⌘Z takes the replacement back,
+    /// and not what was typed in the sidebar's fields.
+    private func showReplacement(_ request: ProjectReplace.Request, at range: NSRange, in url: URL) {
+        EditorFocus.grantNext()
+        openSearchMatch(url, range: NSRange(location: range.location, length: (request.replacement as NSString).length))
+    }
+
+    /// Replaces every match in the project, once asked: files open in a tab in their editors, left unsaved, and
+    /// the others on disk.
+    func replaceAllInProject() {
+        guard let request = search.replaceAllRequest else { return }
+        // What another app has just changed counts, in open files too.
+        syncOpenFilesWithDisk()
+        search.isReplacing = true
+        let root = rootURL
+        let overrides = search.unsavedTexts()
+        let openFiles = Set(buffers.filter { $0.value.textController != nil }.keys)
+        replaceTask = Task { [weak self] in
+            // Counted afresh: the results list stops at a number of matches, and may be behind what was typed last.
+            let plan = await runDetached {
+                ProjectReplace.plan(root: root, request: request, overrides: overrides, openFiles: openFiles)
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.search.isReplacing = false
+            guard !plan.files.isEmpty else {
+                self.search.notice = "Nothing to replace"
+                self.search.refresh()
+                return
+            }
+            self.confirm(plan.question, plan.explanation(of: request), button: "Replace All") { [weak self] in
+                self?.replaceAll(request, in: plan.files)
+            }
+        }
+    }
+
+    private func replaceAll(_ request: ProjectReplace.Request, in files: [ProjectReplace.File]) {
+        search.isReplacing = true
+        var edited = ProjectReplace.Outcome()
+        var closedFiles: [ProjectReplace.File] = []
+        for file in files {
+            // By what is open now, which can have changed while the question was up.
+            if let buffer = buffers[file.url], buffer.textController != nil {
+                edited.add(matches: buffer.replaceAll(request).count)
+            } else {
+                closedFiles.append(file)
+            }
+        }
+        let root = rootURL
+        // Not `replaceTask`, which closing the window cancels: the files are all written.
+        Task { [weak self, closedFiles, edited] in
+            let written = await Task.detached(priority: .userInitiated) {
+                ProjectReplace.write(closedFiles, request: request, root: root)
+            }.value
+            guard let self else { return }
+            self.search.isReplacing = false
+            let fileCount = edited.fileCount + written.fileCount
+            self.search.notice = fileCount == 0 ? nil : ProjectReplace.summary(
+                matchCount: edited.matchCount + written.matchCount, fileCount: fileCount
+            )
+            self.refresh()
+            guard !written.failures.isEmpty else { return }
+            let count = written.failures.count
+            var lines = written.failures.prefix(5).map { "\($0.path): \($0.reason)" }
+            if count > 5 { lines.append("And \((count - 5).formatted()) more.") }
+            self.showAlert(
+                count == 1 ? "1 file couldn’t be changed." : "\(count.formatted()) files couldn’t be changed.",
+                info: lines.joined(separator: "\n")
+            )
         }
     }
 
@@ -1191,6 +1402,7 @@ final class WorkspaceModel {
 
     /// Runs a command once the keyboard is back where it was, so an editor command acts on the editor.
     func runFromCommandPalette(_ command: PaletteCommand) {
+        CommandPaletteModel.noteRun(command)
         hideCommandPalette()
         isRunningFromPalette = true
         DispatchQueue.main.async { [weak self] in
@@ -1216,7 +1428,7 @@ final class WorkspaceModel {
         hideQuickOpen()
         // An explicit open: the file's editor takes the keyboard, though Quick Open's field may still have it.
         EditorFocus.grantNext()
-        open(url)
+        open(url, preferSource: line != nil)
         // A file already open in a tab shows no new editor to take the grant.
         focusEditor()
         reveal(url)
@@ -1269,18 +1481,46 @@ final class WorkspaceModel {
         reveal(url)
     }
 
-    /// Re-reads the tree and checks open files against the disk.
+    /// Re-reads the tree and every folder icon, and checks open files against the disk.
     func refresh() {
         guard !isScratch else { return }
-        root.reload()
+        // A folder's icon may have been changed in Finder: asked for, or as Based comes back to the front.
         FolderIcons.shared.reload()
+        reread()
+    }
+
+    /// Re-reads the tree and checks open files against the disk.
+    private func reread() {
+        var isFolder: ObjCBool = false
+        let rootPath = rootURL.path(percentEncoded: false)
+        isRootMissing = !(FileManager.default.fileExists(atPath: rootPath, isDirectory: &isFolder) && isFolder.boolValue)
+        root.reload()
         syncOpenFilesWithDisk()
-        search.refresh()
+        // A hidden search panel searches again when it's shown (showSearch, toggleSidebar).
+        if isSearchShown { search.refresh() } else { search.markStale() }
         git.refresh()
         refreshShownChanges()
         // Files may have come or gone: filter a fresh list.
         treeFilterItems = nil
         if treeFilterResult != nil { scheduleTreeFilter(after: .milliseconds(300)) }
+    }
+
+    /// Files changed on disk (`ProjectWatcher`).
+    private func filesChanged(_ change: ProjectWatcher.Change) {
+        let rootPath = rootURL.path(percentEncoded: false).trimmingTrailingSlash
+        FolderIcons.shared.forget(Set(change.folders.map { $0.isEmpty ? rootPath : rootPath + "/" + $0 }))
+        guard !change.isListed else {
+            reread()
+            return
+        }
+        // Only inside dependency or build folders, which search and the file index skip: instead of the whole
+        // tree, read again just those folders if they are expanded in it, and check open files and git status.
+        for folder in change.folders {
+            node(for: rootURL.appending(path: folder, directoryHint: .isDirectory))?.reload()
+        }
+        syncOpenFilesWithDisk()
+        git.refresh()
+        refreshShownChanges()
     }
 
     // MARK: Tree filter
@@ -1307,12 +1547,12 @@ final class WorkspaceModel {
         treeFilterTask = Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
-            let (items, result) = await Task.detached(priority: .userInitiated) {
-                let items = cached ?? ProjectFileIndex.scan(root: root)
-                return (items, TreeFilter.filter(items, by: query))
-            }.value
+            let (listing, result) = await runDetached {
+                let listing = cached ?? ProjectFileIndex.scan(root: root)
+                return (listing, TreeFilter.filter(listing, by: query))
+            }
             guard let self, !Task.isCancelled else { return }
-            self.treeFilterItems = items
+            self.treeFilterItems = listing
             self.loadFolders(in: result.visiblePaths)
             self.treeFilterResult = result
         }
@@ -1408,15 +1648,67 @@ final class WorkspaceModel {
 
     /// Opens a file in the focused pane, whichever other panes have it open. What
     /// has a single view (an image, a PDF, a video) is gone to in the pane it's in.
-    func open(_ url: URL) {
+    ///
+    /// Markdown opens as it was last chosen to be shown in this window, unless
+    /// `preferSource` is set: something in the text is about to be gone to, or typed.
+    /// A file the keys are passing in the tree (`isPassing`) goes in the pane's preview tab, the next such file's
+    /// unless something keeps it; the keyboard stays in the tree (`EditorFocus`).
+    func open(_ url: URL, preferSource: Bool = false, isPassing: Bool = false) {
         if buffers[url] == nil {
-            buffers[url] = makeBuffer(for: url)
+            let buffer = makeBuffer(for: url)
+            buffer.awaitsPreferredView = true
+            buffers[url] = buffer
         }
+        if preferSource { buffers[url]?.awaitsPreferredView = false }
         if paneTabs[focusedPane]?.contains(url) != true,
            buffers[url]?.allowsSeveralPanes == true || panes(holding: url).isEmpty {
-            paneTabs[focusedPane, default: PaneTabs()].insert(url)
+            if isPassing {
+                insertPassingTab(url)
+            } else {
+                paneTabs[focusedPane, default: PaneTabs()].insert(url)
+            }
         }
-        activate(url)
+        activate(url, keepsTab: !isPassing, isPassing: isPassing)
+    }
+
+    private func insertPassingTab(_ url: URL) {
+        // Edits made in another pane, whose tab has closed since: this one has them now.
+        if let last = paneTabs[focusedPane]?.passing, buffers[last]?.needsSaving == true {
+            keepTab(last, in: focusedPane)
+        }
+        guard let replaced = paneTabs[focusedPane, default: PaneTabs()].insertPassing(url),
+              panes(holding: replaced).isEmpty else { return }
+        buffers[replaced] = nil
+        CLIBridge.shared.tabClosed(replaced)
+    }
+
+    /// The tab a pane reuses for the next file the keys reach in the tree.
+    func passingTab(in pane: PaneLayout.PaneID) -> URL? {
+        paneTabs[pane]?.passing
+    }
+
+    /// The file is wanted: its tab in the pane isn't reused.
+    private func keepTab(_ url: URL, in pane: PaneLayout.PaneID) {
+        if paneTabs[pane]?.passing == url { paneTabs[pane]?.keep(url) }
+    }
+
+    /// A click landed on what the pane shows, under its tabs.
+    func paneContentWasClicked(_ pane: PaneLayout.PaneID) {
+        if let url = activeTab(in: pane) { keepTab(url, in: pane) }
+    }
+
+    /// Gives the tabs that panes show for the first time the window's last chosen view.
+    /// Not before then: a session can bring back many tabs, and each preview is a web view.
+    private func showPreferredViews() {
+        for pane in layout.panes {
+            guard let buffer = buffer(in: pane), buffer.awaitsPreferredView else { continue }
+            buffer.awaitsPreferredView = false
+            // A conflict is settled in the source, where the conflict bar is.
+            guard buffer.previewFormat == .markdown, reading.previewsMarkdown,
+                  !mayBeConflicted(buffer) else { continue }
+            buffer.setAuxiliaryPane(pane)
+            buffer.setShowingPreview(true)
+        }
     }
 
     private func makeBuffer(for url: URL) -> EditorBuffer {
@@ -1439,13 +1731,20 @@ final class WorkspaceModel {
             if buffer?.isRestricted == true { self.buffers[target]?.restrictForOutsideOpen() }
             self.reveal(target)
         }
+        buffer.onEdit = { [weak self, weak buffer] in
+            guard let self, let url = buffer?.url else { return }
+            for pane in self.panes(holding: url) { self.keepTab(url, in: pane) }
+        }
         return buffer
     }
 
     /// Shows a file's tab in a pane, and goes to that pane: the pane named, or the
-    /// focused one if it has the tab, or the first that does.
-    func activate(_ url: URL, in pane: PaneLayout.PaneID? = nil) {
+    /// focused one if it has the tab, or the first that does. Asking for a file keeps its tab (`keepsTab`);
+    /// `isPassing` is the tree's keys passing over it, which leaves the tree's row to a later click.
+    func activate(_ url: URL, in pane: PaneLayout.PaneID? = nil, keepsTab: Bool = true, isPassing: Bool = false) {
         guard let pane = pane ?? self.pane(for: url), paneTabs[pane]?.contains(url) == true else { return }
+        if keepsTab { keepTab(url, in: pane) }
+        if !isPassing { treeSelection.reset() }
         if paneTabs[pane]?.active != url { paneTabs[pane]?.activate(url) }
         if pane != focusedPane {
             focusedPane = pane
@@ -1473,7 +1772,7 @@ final class WorkspaceModel {
     /// Select Next Tab / Select Previous Tab: the tab `offset` places along the bar from the
     /// active one, going round from either end to the other.
     func activateTab(offsetBy offset: Int) {
-        if let url = paneTabs[focusedPane]?.tab(offsetBy: offset) { activate(url) }
+        if let url = paneTabs[focusedPane]?.tab(offsetBy: offset) { activate(url, keepsTab: false) }
     }
 
     /// New File (⌘N): an empty "Untitled-N" tab, saved somewhere only when asked.
@@ -1594,6 +1893,7 @@ final class WorkspaceModel {
             var tabs = paneTabs
             var shown = PaneTabs()
             if let url = url ?? activeTab(in: source), tabs[source]?.contains(url) == true {
+                tabs[source]?.keep(url)
                 if buffers[url]?.allowsSeveralPanes == true {
                     shown.insert(url)
                 } else if self.tabs(in: source).count > 1 {
@@ -1618,7 +1918,11 @@ final class WorkspaceModel {
             open(url)
             return
         }
-        if buffers[url] == nil { buffers[url] = makeBuffer(for: url) }
+        if buffers[url] == nil {
+            let buffer = makeBuffer(for: url)
+            buffer.awaitsPreferredView = true
+            buffers[url] = buffer
+        }
         // A file that has a single view (an image, a PDF, a video) comes over from the pane it's open in,
         // which mustn't be left empty for it: alone in its pane, it's only shown there.
         let holder = buffers[url]?.allowsSeveralPanes == false ? panes(holding: url).first : nil
@@ -1672,7 +1976,7 @@ final class WorkspaceModel {
             }
             // What was being looked at stays in view.
             let active = wasFocused ? (moved.active ?? kept.active) : kept.active
-            tabs[heir] = PaneTabs(tabs: kept.tabs + moved.tabs, active: active)
+            tabs[heir] = PaneTabs(tabs: kept.tabs + moved.tabs, active: active, passing: kept.passing)
             paneTabs = tabs
             if wasFocused { focusedPane = heir }
         }
@@ -1708,7 +2012,7 @@ final class WorkspaceModel {
                 layout.remove(other)
             }
             // The pane goes on showing what it showed.
-            tabs[kept] = PaneTabs(tabs: joined, active: own.active)
+            tabs[kept] = PaneTabs(tabs: joined, active: own.active, passing: own.passing)
             paneTabs = tabs
             focusedPane = kept
         }
@@ -1824,6 +2128,9 @@ final class WorkspaceModel {
     /// Switches a pane between a file's source and its preview. A preview that's
     /// showing in another pane comes over to this one.
     func setShowingPreview(_ show: Bool, of buffer: EditorBuffer, in pane: PaneLayout.PaneID) {
+        if buffer.previewFormat == .markdown {
+            reading.previewsMarkdown = show
+        }
         if show {
             let wasElsewhere = buffer.isShowingPreview && !hostsAuxiliaryView(of: buffer, in: pane)
             buffer.setAuxiliaryPane(pane)
@@ -1845,7 +2152,7 @@ final class WorkspaceModel {
     func showText(of buffer: EditorBuffer) {
         guard hostsAuxiliaryView(of: buffer, in: focusedPane) else { return }
         buffer.hideChanges()
-        if buffer.isShowingPreview { buffer.setShowingPreview(false) }
+        if buffer.isShowingPreview { buffer.setShowingPreview(false, keepingPlace: false) }
     }
 
     // MARK: File operations
@@ -1899,7 +2206,8 @@ final class WorkspaceModel {
         }
         refresh()
         reveal(url)
-        if !isDirectory { open(url) }
+        // It's empty: there's nothing to preview, only text to type.
+        if !isDirectory { open(url, preferSource: true) }
     }
 
     /// Renames in place; open tabs for the item (or anything inside a renamed folder)
@@ -2193,6 +2501,7 @@ final class WorkspaceModel {
                   FileManager.default.fileExists(atPath: url.path(percentEncoded: false), isDirectory: &isDirectory),
                   !isDirectory.boolValue else { continue }
             let buffer = makeBuffer(for: url)
+            buffer.awaitsPreferredView = true
             buffers[url] = buffer
             reopened[tab.path] = url
             order.append(url)
@@ -2210,7 +2519,10 @@ final class WorkspaceModel {
                 let urls = pane.tabs.compactMap { reopened[$0] }.filter {
                     placed.insert($0).inserted || buffers[$0]?.allowsSeveralPanes == true
                 }
-                tabs[pane.id] = PaneTabs(tabs: urls, active: pane.activeTab.flatMap { reopened[$0] })
+                tabs[pane.id] = PaneTabs(
+                    tabs: urls, active: pane.activeTab.flatMap { reopened[$0] },
+                    passing: pane.passingTab.flatMap { reopened[$0] }
+                )
             }
             // A pane none of whose files are left has nothing to come back with.
             for pane in layout.panes where tabs[pane]?.isEmpty != false {
@@ -2221,16 +2533,19 @@ final class WorkspaceModel {
             let rest = order.filter { !placed.contains($0) }
             if !rest.isEmpty {
                 let kept = tabs[focused] ?? PaneTabs()
-                tabs[focused] = PaneTabs(tabs: kept.tabs + rest, active: kept.active)
+                tabs[focused] = PaneTabs(tabs: kept.tabs + rest, active: kept.active, passing: kept.passing)
             }
         } else {
-            tabs[focused] = PaneTabs(tabs: order, active: session.activeTab.map(sessionURL(for:)))
+            tabs[focused] = PaneTabs(
+                tabs: order, active: session.activeTab.map(sessionURL(for:)),
+                passing: session.passingTab.map(sessionURL(for:))
+            )
         }
         self.layout = layout
         paneTabs = tabs
         focusedPane = focused
         if let active = activeTab {
-            activate(active)
+            activate(active, keepsTab: false)
             reveal(active)
         }
     }
@@ -2256,13 +2571,17 @@ final class WorkspaceModel {
         let split = layout.isSplit ? ProjectSession.Split(
             layout: layout,
             panes: layout.panes.map { pane in
-                .init(id: pane, tabs: self.tabs(in: pane).compactMap { path($0) }, activeTab: path(activeTab(in: pane)))
+                .init(
+                    id: pane, tabs: self.tabs(in: pane).compactMap { path($0) },
+                    activeTab: path(activeTab(in: pane)), passingTab: path(passingTab(in: pane))
+                )
             },
             focused: focusedPane
         ) : nil
         let session = ProjectSession(
             tabs: tabs,
             activeTab: path(activeTab),
+            passingTab: layout.isSplit ? nil : path(passingTab(in: focusedPane)),
             isSidebarVisible: isSidebarVisible,
             sidebarWidth: sidebarWidth,
             split: split,
@@ -2294,8 +2613,11 @@ final class WorkspaceModel {
     private func formatAfterSaving(_ buffer: EditorBuffer) throws {
         guard buffer.language == .just, EditorSettings.shared.formatsJustfilesOnSave,
               let controller = buffer.textController,
-              let formatted = JustFormatter.format(buffer.url.resolvingSymlinksInPath()),
-              formatted != controller.textView.string else { return }
+              var formatted = JustFormatter.format(buffer.url.resolvingSymlinksInPath()) else { return }
+        // `just --dump` prints LF; a file that uses CRLF or CR keeps its line endings.
+        let lineEnding = controller.lineEnding
+        if lineEnding != "\n" { formatted = formatted.replacingOccurrences(of: "\n", with: lineEnding) }
+        guard formatted != controller.textView.string else { return }
         controller.replaceText(with: formatted, actionName: "Format")
         do {
             try buffer.save()
@@ -2387,10 +2709,33 @@ final class WorkspaceModel {
         openTabs.compactMap { buffers[$0] }.filter(\.needsSaving)
     }
 
-    /// Asks, in a sheet on `window`, whether to save edited files before the window
-    /// closes or the app quits. `completion(true)` means go ahead: everything was
-    /// saved, or the user chose not to save.
+    /// Asks, in sheets on `window`, whether to save edited files and whether to end the
+    /// programs running in its terminals before the window closes or the app quits.
+    /// `completion(true)` means go ahead: everything was saved, or the user chose not
+    /// to save, and no program runs or the user chose to end them.
     func confirmClosing(in window: NSWindow, completion: @escaping (Bool) -> Void) {
+        confirmSaving(in: window) { [weak self] proceed in
+            guard proceed, let self else { return completion(proceed) }
+            self.confirmEndingTerminalJobs(in: window, completion: completion)
+        }
+    }
+
+    /// Asks whether to end the programs running in this window's terminals, which closing or quitting does (#103).
+    private func confirmEndingTerminalJobs(in window: NSWindow, completion: @escaping (Bool) -> Void) {
+        // Looked at again here: a program may have ended while the first sheet was up.
+        let running = terminals.filter(\.hasRunningJob)
+        guard !running.isEmpty else { return completion(true) }
+        let alert = NSAlert()
+        alert.messageText = running.count == 1
+            ? "A program is still running in “\(running[0].name)”. End it?"
+            : "Programs are still running in \(running.count) terminals of “\(name)”. End them?"
+        alert.informativeText = "Closing stops them, and what they have not saved is lost."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "End and Close")
+        alert.beginSheetModal(for: window) { completion($0 == .alertSecondButtonReturn) }
+    }
+
+    private func confirmSaving(in window: NSWindow, completion: @escaping (Bool) -> Void) {
         let unsaved = unsavedBuffers
         guard !unsaved.isEmpty else {
             completion(true)

@@ -18,6 +18,9 @@ Needs macOS 26 or later.
   your `.gitignore` excludes are dimmed (for a folder inside a bigger repository, the repository's rules
   above it count too), and the tree updates as files change on disk.
   Create, rename, duplicate, move (drag a row onto a folder) and trash files right in the tree, and filter it as you type. Rename…, Duplicate, Move… and Move to Trash are also in the File menu and the command palette, for the selected item or the open file.
+  In the tree, ↑ / ↓ (or ⌃P / ⌃N) select, → / ← (or ⌃F / ⌃B) expand and collapse a folder, and ⌘O or ⌘↓ opens.
+  Turn on Settings › General › Show files in a preview tab and each file opens as you reach it, in one tab with
+  its name in italics. The next file takes that tab over, unless you click or edit the one in it.
 - **A window with just an editor.** ⇧⌘N, or `based` in a terminal with no arguments, opens a
   window with one empty tab, no folder and the sidebar hidden, like a new Sublime Text window. When
   you save, you choose a folder and a name, and the window becomes the project window of that folder
@@ -40,8 +43,10 @@ Needs macOS 26 or later.
   that contain the rows you're looking at stay pinned at the top. Folders show their
   Finder icons, so custom icons and packages such as `.xcodeproj` look like what they are. Files show
   their language's icon, Justfiles and Dockerfiles included, and CSV, images and videos theirs.
-- **Quick Open and project search.** Jump to any file with fuzzy matching, or search
-  the text of every file in the project.
+- **Quick Open, project search and replace.** Jump to any file with fuzzy matching, or search
+  the text of every file in the project and replace what it finds: one match, one file's, or all of them at once.
+  Files open in tabs change in their editors, unsaved and undoable. Quick Open (⌘P) and the command palette (⇧⌘P) remember what you use: the
+  last file or command comes first, then the ones you use most lately, and among close matches the ones you use win.
 - **Tabs.** Drag tabs to reorder them, step through them with ⌃Tab, and close one with
   a middle click. With more tabs than fit, a mouse wheel scrolls the tab bar.
   Right-click a tab to reveal its file in the explorer or in Finder, to copy its path, or to
@@ -79,10 +84,14 @@ Needs macOS 26 or later.
   underline, or the standard bar in the editor and block in the terminal; a block is solid and as tall as a letter, with the letter under it in reverse, as a terminal draws it), how fast it blinks, its color (the text's, the accent or one of your own), and a trail (it slides in the editor, or Comet: a glowing streak from the old place to the new one that fades tail first in a fifth of a second, drawn over the whole window, so it crosses panes, the editor and the terminal), with a live
   preview. The terminal follows the shape and the blink, and can keep your shape when a program asks
   for another. While every choice is left as it is, the editor keeps the macOS cursor.
-- **Markdown preview**, with highlighted code blocks. View › Reading (or the Aa button beside
-  the preview) sets the window's theme (auto, light, dark), font (system, rounded, serif), size
-  (small, medium, large; ⌘+ and ⌘− still zoom) and text width (narrow, normal, wide); Use for
-  New Windows makes them the default.
+- **Markdown preview**, with highlighted code blocks, and with Mermaid sequence diagrams
+  (`sequenceDiagram` in a `mermaid` code block) drawn as diagrams: the first 20 in a file, up to
+  200 KB of them; the rest, and any drawing over 2 MB, show as code. View › Reading (or the Aa
+  button beside the preview) sets the window's theme (auto, light, dark), font (system, rounded,
+  serif), size (small, medium, large; ⌘+ and ⌘− still zoom) and text width (narrow, normal,
+  wide); Use for New Windows makes them the default. A window remembers your last choice of
+  source or preview (⇧⌘V) for the next Markdown file it opens; new and conflicted files open as
+  source.
 - **CSV preview.** See `.csv` and `.tsv` files as a table.
 - **HTML preview.** `.html` files render as in a browser, with their styles and images,
   and with your unsaved changes. Scripts are off until you allow them for the file in
@@ -90,6 +99,12 @@ Needs macOS 26 or later.
 - **Images, PDFs and video.** Images, PDF files and videos open in their own tabs
   instead of as binary files. Animated GIFs, PNGs and WebPs play, a password-protected
   PDF asks for its password, and each tab keeps its place in its video.
+- **Code folding.** A ribbon beside the line numbers shows how blocks nest. Point at it
+  to see a block, and click to fold it; click again, or the ••• after its first line,
+  to open it. From the keyboard, Editor › Fold (⌥⌘[) folds the block the cursor is in,
+  Unfold (⌥⌘]) opens it, and Fold All (⌥⇧⌘←) and Unfold All (⌥⇧⌘→) do every block.
+  Going to folded text, with Find for example, opens it too. Turn the ribbon off in
+  Settings › Editor.
 - **Editing tools.** Line numbers, indent guides, rulers at the columns you choose (80,
   or 80 and 120), an optional minimap, word wrap (also a button beside a Markdown tab's preview eye),
   invisible characters, go to line, toggle comment, moving or duplicating lines, extra carets above and
@@ -106,14 +121,17 @@ Needs macOS 26 or later.
   (typing a letter in the pane list starts a search too); ↑/↓ or ⌃N/⌃P pick a result, Return opens its pane
   at that setting, glowing for a moment, with the keyboard on its control; Esc clears the field, then closes Settings.
 - **A terminal under the editor.** ⌃`, or the button at the end of the tab bar,
-  opens your shell in the project's folder, in a card of its own below the editor.
+  opens your shell in the project's folder, in a card of its own below the editor
+  (in your home folder for a scratch window, a folder whose git settings Based doesn't trust, or a folder
+  that can't be entered, which the terminal then says).
   Open as many as you need with ⌃⇧` or the card's + button: each gets a tab in the
   card's header, which you can drag to another place in the row. It runs on
   [libghostty](https://lib.ghostty.org), the terminal emulator inside Ghostty, so
   full-screen programs, true color and the mouse work as they do there. It follows
   the editor's font, and light and dark mode. ⌘-click a web address to open it, or
   a file's path to open the file in a tab, at the line a compiler or a search
-  printed after it.
+  printed after it. Closing a terminal, its window or Based asks first while a
+  program is running in it.
 - **Picks up where you left off.** Projects reopen their tabs, and recent projects
   are on the welcome window.
 - **A reader for Markdown and HTML.** A `.md` or `.html` file opened from Finder or
@@ -139,6 +157,7 @@ the command palette (⇧⌘P) show your current keys.
 | ⌘P | Quick Open |
 | ⇧⌘P | Command palette: every command, including those with no key |
 | ⇧⌘F | Find in Project; ⌥⌘C there toggles Match Case, ←/→ fold a file's matches |
+| ⌥⇧⌘F | Replace in Project: Tab between the two fields, Return replaces all (it counts and asks first), ⌥Return the selected match or file, Esc hides the Replace field |
 | ⌥⌘J | Filter files in the tree |
 | ⌘L | Go to Line |
 | ⌃⇧G | Source Control (changed files, commit, branches, history), with the keyboard in the commit message; Esc goes back to the editor |
@@ -215,7 +234,8 @@ Based includes
 [Silica](https://github.com/dqhieu/Silica),
 [swift-markdown](https://github.com/swiftlang/swift-markdown),
 [swift-cmark](https://github.com/swiftlang/swift-cmark),
-[Sparkle](https://sparkle-project.org) and
-[libghostty-vt](https://lib.ghostty.org). The app icon's letters are drawn from Iosevka, JetBrains Mono,
+[Sparkle](https://sparkle-project.org),
+[libghostty-vt](https://lib.ghostty.org) and the sequence diagrams of
+[Mermaid](https://mermaid.js.org). The app icon's letters are drawn from Iosevka, JetBrains Mono,
 Geist Mono, Monaspace Xenon and Kode Mono (SIL Open Font License 1.1), and ship as images. The licenses
 are in `Based/Resources/Licenses` and in Settings › About.

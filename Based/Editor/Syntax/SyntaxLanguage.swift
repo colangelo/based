@@ -2,7 +2,7 @@ import Foundation
 
 /// Languages the editor can highlight, detected from the file name.
 nonisolated enum SyntaxLanguage: String, Sendable, CaseIterable {
-    case swift, javascript, typescript, json, python, ruby, go, rust
+    case swift, javascript, typescript, json, jsonc, xcconfig, python, ruby, go, rust
     case c, cpp, objectiveC, java, kotlin, dart, csharp, php
     case shell, yaml, toml, html, xml, css, markdown, sql, dockerfile, makefile, just, diff
 
@@ -15,15 +15,28 @@ nonisolated enum SyntaxLanguage: String, Sendable, CaseIterable {
         case "gemfile", "rakefile", "podfile", "fastfile", "brewfile": self = .ruby; return
         case ".zshrc", ".bashrc", ".bash_profile", ".zprofile", ".profile", ".envrc": self = .shell; return
         case ".gitignore", ".gitattributes", ".editorconfig", ".npmrc", ".env": self = .toml; return
+        // JSON that its readers allow comments in.
+        case "tsconfig.json", "jsconfig.json", ".babelrc", "devcontainer.json", ".devcontainer.json":
+            self = .jsonc; return
+        // VS Code's own settings, in a project's `.vscode` or its `User` folder. Not by name alone: a
+        // `.claude/settings.json` or `keybindings.json` is strict JSON.
+        case "settings.json", "launch.json", "tasks.json", "extensions.json", "keybindings.json":
+            let folder = url.deletingLastPathComponent().lastPathComponent.lowercased()
+            if folder == ".vscode" || folder == "user" { self = .jsonc; return }
         default: break
         }
+        if name.hasPrefix("tsconfig."), name.hasSuffix(".json") { self = .jsonc; return }
         if name.hasPrefix("dockerfile.") || name.hasPrefix("containerfile.") { self = .dockerfile; return }
 
         switch url.pathExtension.lowercased() {
         case "swift", "swiftinterface": self = .swift
         case "js", "mjs", "cjs", "jsx": self = .javascript
         case "ts", "mts", "cts", "tsx": self = .typescript
-        case "json", "jsonc", "json5", "xcproj", "babelrc", "eslintrc", "webmanifest": self = .json
+        // `.eslintrc` can be YAML as well, so it takes no comment marker.
+        case "json", "xcproj", "webmanifest", "eslintrc": self = .json
+        // JSON with comments: only these take a `//` from Toggle Comment.
+        case "jsonc", "json5", "babelrc": self = .jsonc
+        case "xcconfig": self = .xcconfig
         case "py", "pyi", "pyw": self = .python
         case "rb", "rake", "gemspec", "podspec": self = .ruby
         case "go": self = .go
@@ -38,7 +51,7 @@ nonisolated enum SyntaxLanguage: String, Sendable, CaseIterable {
         case "php": self = .php
         case "sh", "bash", "zsh", "fish", "command": self = .shell
         case "yml", "yaml": self = .yaml
-        case "toml", "ini", "cfg", "conf", "properties", "xcconfig", "env": self = .toml
+        case "toml", "ini", "cfg", "conf", "properties", "env": self = .toml
         case "html", "htm", "xhtml", "vue", "svelte": self = .html
         case "xml", "plist", "svg", "xib", "storyboard", "entitlements", "xcscheme", "xsd", "rss", "atom":
             self = .xml
@@ -81,6 +94,8 @@ nonisolated enum SyntaxLanguage: String, Sendable, CaseIterable {
         case .javascript: "JavaScript"
         case .typescript: "TypeScript"
         case .json: "JSON"
+        case .jsonc: "JSON with Comments"
+        case .xcconfig: "Xcode Config"
         case .python: "Python"
         case .ruby: "Ruby"
         case .go: "Go"
@@ -111,14 +126,15 @@ nonisolated enum SyntaxLanguage: String, Sendable, CaseIterable {
     /// Starts a line comment, for Toggle Comment; `nil` where only block comments exist.
     var lineComment: String? {
         switch self {
-        case .swift, .javascript, .typescript, .json, .go, .rust, .c, .cpp, .objectiveC,
+        case .swift, .javascript, .typescript, .jsonc, .xcconfig, .go, .rust, .c, .cpp, .objectiveC,
              .java, .kotlin, .dart, .csharp, .php:
             "//"
         case .python, .ruby, .shell, .yaml, .toml, .dockerfile, .makefile, .just:
             "#"
         case .sql:
             "--"
-        case .html, .xml, .css, .markdown, .diff:
+        // Strict JSON has no comments: a `//` would break the file.
+        case .json, .html, .xml, .css, .markdown, .diff:
             nil
         }
     }
@@ -132,16 +148,21 @@ nonisolated enum SyntaxLanguage: String, Sendable, CaseIterable {
         }
     }
 
-    /// Lines ending with `:` open a block (Python's `def f():`, YAML mappings).
-    var opensBlockWithColon: Bool {
-        self == .python || self == .yaml
+    /// How a line ending with `:` opens a block (Python's `def f():`, YAML mappings); `nil` where it never does.
+    var colonBlockSyntax: LineText.ColonBlockSyntax? {
+        switch self {
+        case .python: .python
+        case .yaml: .yaml
+        default: nil
+        }
     }
 
     var tokenizer: any SyntaxTokenizer {
         switch self {
         case .swift: Grammars.swift
         case .javascript, .typescript: Grammars.javaScript
-        case .json: Grammars.json
+        case .json, .jsonc: Grammars.json
+        case .xcconfig: Grammars.cFamily
         case .python: Grammars.python
         case .ruby: Grammars.ruby
         case .go: Grammars.go

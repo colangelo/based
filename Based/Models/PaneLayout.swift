@@ -322,11 +322,15 @@ struct PaneTabs: Equatable {
     private(set) var tabs: [URL] = []
     /// One of `tabs`, as long as there are any.
     private(set) var active: URL?
+    /// The tab of a file the arrow keys passed in the tree, if it's still there: the
+    /// next file they reach takes its place. One of `tabs`.
+    private(set) var passing: URL?
 
-    init(tabs: [URL] = [], active: URL? = nil) {
+    init(tabs: [URL] = [], active: URL? = nil, passing: URL? = nil) {
         var seen = Set<URL>()
         self.tabs = tabs.filter { seen.insert($0).inserted }
         self.active = active.flatMap { seen.contains($0) ? $0 : nil } ?? self.tabs.first
+        self.passing = passing.flatMap { seen.contains($0) ? $0 : nil }
     }
 
     var isEmpty: Bool { tabs.isEmpty }
@@ -350,6 +354,30 @@ struct PaneTabs: Equatable {
         active = url
     }
 
+    /// Shows a file the arrow keys reached in the tree, in the place of the last one
+    /// they passed, whose tab is returned if it went. A tab that's already here is
+    /// only shown.
+    mutating func insertPassing(_ url: URL) -> URL? {
+        guard !tabs.contains(url) else {
+            active = url
+            return nil
+        }
+        let replaced = passing
+        if let replaced, let index = tabs.firstIndex(of: replaced) {
+            tabs[index] = url
+            active = url
+        } else {
+            insert(url)
+        }
+        passing = url
+        return replaced
+    }
+
+    /// The file was clicked, edited or asked for: its tab stays.
+    mutating func keep(_ url: URL) {
+        if passing == url { passing = nil }
+    }
+
     mutating func activate(_ url: URL) {
         if tabs.contains(url) { active = url }
     }
@@ -359,6 +387,7 @@ struct PaneTabs: Equatable {
     mutating func remove(_ url: URL) {
         guard let index = tabs.firstIndex(of: url) else { return }
         tabs.remove(at: index)
+        keep(url)
         if active == url {
             active = tabs.isEmpty ? nil : tabs[min(index, tabs.count - 1)]
         }
@@ -383,6 +412,9 @@ struct PaneTabs: Equatable {
     /// Points the tabs at new locations (a rename, a Save As); `nil` leaves one as
     /// it is. Two tabs that come to the same file become one.
     mutating func retarget(_ moved: (URL) -> URL?) {
-        self = PaneTabs(tabs: tabs.map { moved($0) ?? $0 }, active: active.map { moved($0) ?? $0 })
+        self = PaneTabs(
+            tabs: tabs.map { moved($0) ?? $0 }, active: active.map { moved($0) ?? $0 },
+            passing: passing.map { moved($0) ?? $0 }
+        )
     }
 }

@@ -29,6 +29,8 @@ final class TextController: NSObject, NSTextViewDelegate {
         let undoManager = UndoManager()
         /// Colors the text, which all the editors show.
         var highlighter: SyntaxHighlighter?
+        /// What's folded, in all the editors: they lay out the same content.
+        var folding: CodeFolding!
         let editors = NSHashTable<TextController>.weakObjects()
     }
 
@@ -43,6 +45,13 @@ final class TextController: NSObject, NSTextViewDelegate {
         isFirst = true
         super.init()
 
+        // A text view made for TextKit 2 has one.
+        let folding = CodeFolding(contentStorage: textView.textContentStorage!)
+        folding.style = Self.foldingStyle(for: language)
+        folding.didChange = { [weak shared] in
+            for editor in shared?.editors.allObjects ?? [] { editor.foldingDidChange() }
+        }
+        shared.folding = folding
         configureViews()
         // The theme's color for text no token colors (Palenight's is softer than the label color). Plain text
         // has no highlighter to recolor it, so it must start right, and what's typed takes it from here.
@@ -56,6 +65,8 @@ final class TextController: NSObject, NSTextViewDelegate {
 
         if let language {
             setHighlighter(for: language)
+        } else {
+            folding.analyzePlainText()
         }
     }
 
@@ -136,6 +147,9 @@ final class TextController: NSObject, NSTextViewDelegate {
         shared.editors.add(self)
         textView.delegate = self
         textView.cursor = cursor
+        textView.folding = shared.folding
+        textView.onToggleFold = { [weak self] in self?.toggleFold($0) }
+        textView.onFoldCommand = { [weak self] in self?.runFoldCommand($0) }
         textView.isCovered = { [weak view] point in
             guard let view else { return false }
             return view.arrowCursorRect.contains(view.convert(point, from: nil))
@@ -144,7 +158,7 @@ final class TextController: NSObject, NSTextViewDelegate {
         let ruler = LineNumberRulerView(textView: textView, scrollView: scrollView, editorFontSize: EditorSettings.shared.fontSize)
         scrollView.verticalRulerView = ruler
         scrollView.hasVerticalRuler = true
-        scrollView.rulersVisible = EditorSettings.shared.showsLineNumbers
+        scrollView.rulersVisible = ruler.showsNumbers || ruler.showsRibbon
         lineNumbers = ruler
 
         minimap = MinimapView(controller: self)
@@ -207,6 +221,9 @@ final class TextController: NSObject, NSTextViewDelegate {
         highlighter.isComposing = { [weak shared] in
             shared?.editors.allObjects.contains { $0.textView.hasMarkedText() } ?? false
         }
+        highlighter.didTokenize = { [weak shared] text, tokens in
+            shared?.folding.analyze(text, tokens: tokens)
+        }
         shared.highlighter = highlighter
         highlighter.highlightNow()
     }
@@ -231,14 +248,141 @@ final class TextController: NSObject, NSTextViewDelegate {
     func setLanguage(_ language: SyntaxLanguage?) {
         guard language != textView.language else { return }
         for editor in shared.editors.allObjects { editor.textView.language = language }
+        shared.folding.style = Self.foldingStyle(for: language)
         if let language {
             setHighlighter(for: language)
         } else {
             shared.highlighter = nil
+            shared.folding.analyzePlainText()
             if let storage = textView.textStorage {
                 storage.addAttribute(.foregroundColor, value: NSColor.labelColor, range: NSRange(location: 0, length: storage.length))
             }
         }
+    }
+
+    // MARK: Folding
+
+    /// A file of no known language folds by its indentation.
+    private static func foldingStyle(for language: SyntaxLanguage?) -> FoldingStyle? {
+        guard let language else { return .indentation }
+        return language.foldingStyle
+    }
+
+    private func toggleFold(_ region: FoldingRegion) {
+        let folding = shared.folding!
+        let isFolding = !folding.isFolded(region)
+        let editors = shared.editors.allObjects
+        for editor in editors { editor.finishFoldAnimation() }
+        if isFolding {
+            for editor in editors { editor.textView.moveSelection(outOf: region.hidden) }
+        }
+        let animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let before = animates ? editors.compactMap { editor in
+            editor.snapshot(of: region, isExpanded: isFolding).map { (editor, $0) }
+        } : []
+        folding.toggle(region)
+        defer {
+            for (editor, snapshot) in before { editor.animateFold(of: region, from: snapshot, isFolding: isFolding) }
+        }
+        // Folded from further down: its line is above the view, and all that was in the
+        // view may be gone.
+        let line = lineNumber(at: region.header)
+        if folding.isFolded(region), topVisibleLine() > line { scroll(toLine: line) }
+    }
+
+    /// Fold, Unfold, Fold All and Unfold All, at the cursor (see `EditorTextView.FoldCommand`).
+    private func runFoldCommand(_ command: EditorTextView.FoldCommand) {
+        let folding = shared.folding!
+        let text = textView.string as NSString
+        let selection = textView.selectedRange()
+        switch command {
+        case .fold:
+            // As the ribbon finds the block beside a line: the innermost one, here the innermost still open.
+            let line = text.lineRange(for: NSRange(location: selection.location, length: 0)).location
+            guard let region = folding.regions.last(where: {
+                $0.header <= line && $0.last >= line && !folding.isFolded($0) && !folding.isHidden($0.header)
+            }) else { return }
+            toggleFold(region)
+        case .unfold:
+            let lines = text.lineRange(for: selection)
+            let regions = folding.folded.filter { NSLocationInRange($0.header, lines) }
+            if regions.count == 1 {
+                toggleFold(regions[0])
+            } else if !regions.isEmpty {
+                folding.unfold(regions)
+            }
+        case .foldAll:
+            guard !folding.regions.isEmpty else { return }
+            // Each pane's cursor leaves what is about to be hidden, or would open it again.
+            for editor in shared.editors.allObjects {
+                editor.finishFoldAnimation()
+                for region in folding.regions { editor.textView.moveSelection(outOf: region.hidden) }
+            }
+            folding.foldAll()
+            textView.scrollRangeToVisible(textView.selectedRange())
+        case .unfoldAll:
+            finishFoldAnimation()
+            folding.unfoldAll()
+            textView.scrollRangeToVisible(textView.selectedRange())
+        }
+    }
+
+    private weak var foldAnimation: FoldAnimation?
+
+    /// How the editor looks now, and how tall the lines `region` hides are when they're shown.
+    private func snapshot(of region: FoldingRegion, isExpanded: Bool) -> (FoldAnimation.Snapshot, hiddenHeight: CGFloat)? {
+        guard textView.window != nil, let snapshot = FoldAnimation.Snapshot(of: textView, region: region, in: view) else { return nil }
+        return (snapshot, isExpanded ? FoldAnimation.hiddenHeight(of: region, in: textView) : 0)
+    }
+
+    /// Plays the change from how the editor looked to how it is now.
+    private func animateFold(of region: FoldingRegion, from old: (FoldAnimation.Snapshot, hiddenHeight: CGFloat), isFolding: Bool) {
+        // The view takes its new height, and any scrolling that comes with it, on its own
+        // a moment later: too late for the picture of where things end up.
+        textView.sizeToFit()
+        textView.textLayoutManager?.textViewportLayoutController.layoutViewport()
+        guard let new = snapshot(of: region, isExpanded: !isFolding) else { return }
+        let animation = FoldAnimation(
+            over: view, covering: [textView] + (lineNumbers.map { [$0] } ?? []),
+            expanded: isFolding ? old.0 : new.0, collapsed: isFolding ? new.0 : old.0,
+            hiddenHeight: max(old.hiddenHeight, new.hiddenHeight), isFolding: isFolding
+        )
+        foldAnimation = animation
+    }
+
+    /// Cuts the animation short, for anything that changes what's under it.
+    private func finishFoldAnimation() {
+        foldAnimation?.finish()
+    }
+
+    /// Lines were hidden or shown, or what can be folded changed.
+    private func foldingDidChange() {
+        finishFoldAnimation()
+        // One that isn't on screen is laid out when it's shown.
+        if textView.window != nil {
+            textView.textLayoutManager?.textViewportLayoutController.layoutViewport()
+        }
+        textView.needsDisplay = true
+        if textView.hasExtraCarets { textView.updateCaretIndicators() }
+        lineNumbers?.setNeedsRedraw()
+        minimap.needsDisplay = true
+    }
+
+    /// Finds what can be folded again, with the text as it is.
+    private func findFoldingRegions() {
+        if let highlighter = shared.highlighter {
+            highlighter.highlightNow()
+        } else {
+            shared.folding.analyzePlainText()
+        }
+    }
+
+    /// The lines that aren't folded away.
+    var visibleLines: VisibleLines {
+        let hidden = shared.folding.hidden.map { fold in
+            lineNumber(at: fold.location)..<lineNumber(at: NSMaxRange(fold) - 1) + 1
+        }
+        return VisibleLines(lineCount: lineCount, hidden: hidden)
     }
 
     // MARK: Wrapping
@@ -311,6 +455,8 @@ final class TextController: NSObject, NSTextViewDelegate {
     /// The line-number gutter floats over the left edge of the scrolling area, so text
     /// scrolled sideways (wrapping off) would show through it; hide that strip.
     @objc private func updateGutterMask() {
+        // Called as the view scrolls.
+        finishFoldAnimation()
         // Wrapped text never scrolls sideways, and has no bar to scroll it back with: whatever moved it (a
         // trackpad's sideways drift, AppKit revealing the caret) is undone here, on every scroll, so the
         // start of each line can't stay under the gutter. Scrolling back calls this again.
@@ -329,6 +475,8 @@ final class TextController: NSObject, NSTextViewDelegate {
     private var pendingTopLine: Int?
     /// The top line when the view last left the screen (another tab was shown).
     private var lastTopLine: Int?
+    /// A line or a match to go to once the view is on screen.
+    private var pendingJump: (() -> Void)?
 
     /// Starts where another editor on the text is: its selection, and its lines at
     /// the top once this one is shown.
@@ -350,12 +498,24 @@ final class TextController: NSObject, NSTextViewDelegate {
 
     /// Called when the editor appears in the card.
     func didAppear() {
+        if let jump = pendingJump {
+            pendingJump = nil
+            jump()
+            return
+        }
         guard let line = pendingTopLine else { return }
         pendingTopLine = nil
         scroll(toLine: line)
     }
 
-    /// Called just before another tab's editor replaces this one.
+    /// Runs `jump`, which goes to a place in the text, once the view is on screen:
+    /// it may be about to take over from the preview. Any saved place gives way.
+    private func jumpWhenShown(_ jump: @escaping () -> Void) {
+        pendingTopLine = nil
+        if view.window == nil { pendingJump = jump } else { jump() }
+    }
+
+    /// Called just before another tab's editor, or a preview, replaces this one.
     func willDisappear() {
         lastTopLine = topVisibleLine()
     }
@@ -376,14 +536,18 @@ final class TextController: NSObject, NSTextViewDelegate {
     /// Moves the cursor to the start of the 1-based `line`.
     func goToLine(_ line: Int) {
         guard let lineNumbers else { return }
-        textView.placeCursor(at: lineNumbers.offset(ofLine: line))
-        focus()
+        jumpWhenShown { [weak self] in
+            self?.textView.placeCursor(at: lineNumbers.offset(ofLine: line))
+            self?.focus()
+        }
     }
 
     /// Selects `range` (a search match) and scrolls to it.
     func reveal(_ range: NSRange) {
-        textView.reveal(range)
-        focus()
+        jumpWhenShown { [weak self] in
+            self?.textView.reveal(range)
+            self?.focus()
+        }
     }
 
     var lineCount: Int { lineNumbers?.lineCount ?? 1 }
@@ -435,7 +599,7 @@ final class TextController: NSObject, NSTextViewDelegate {
     func center(line: Int) {
         guard let layoutManager = textView.textLayoutManager,
               let contentManager = layoutManager.textContentManager,
-              let location = contentManager.location(layoutManager.documentRange.location, offsetBy: offset(ofLine: line)),
+              let location = contentManager.location(layoutManager.documentRange.location, offsetBy: shared.folding.visibleOffset(for: offset(ofLine: line))),
               let range = NSTextRange(location: layoutManager.documentRange.location, end: location) else { return }
         layoutManager.ensureLayout(for: range)
         guard let fragment = layoutManager.textLayoutFragment(for: location) else { return }
@@ -576,9 +740,19 @@ final class TextController: NSObject, NSTextViewDelegate {
         applyScrollBars()
         // A new tab width changes the width of tab indentation.
         textView.redetectIndentation()
-        if scrollView.rulersVisible != settings.showsLineNumbers {
-            scrollView.rulersVisible = settings.showsLineNumbers
+        if let lineNumbers, lineNumbers.showsNumbers != settings.showsLineNumbers
+            || lineNumbers.showsRibbon != settings.showsFoldingRibbon {
+            lineNumbers.showsNumbers = settings.showsLineNumbers
+            lineNumbers.showsRibbon = settings.showsFoldingRibbon
+            scrollView.rulersVisible = settings.showsLineNumbers || settings.showsFoldingRibbon
             applyWrapping()
+        }
+        // Once for the text: the first editor to get here does it.
+        if shared.folding.isEnabled != settings.showsFoldingRibbon {
+            shared.folding.isEnabled = settings.showsFoldingRibbon
+            // Without the ribbon nothing would show what's folded, or open it.
+            if !settings.showsFoldingRibbon { shared.folding.unfoldAll() }
+            findFoldingRegions()
         }
         if view.showsMinimap != settings.showsMinimap {
             view.showsMinimap = settings.showsMinimap
@@ -593,11 +767,17 @@ final class TextController: NSObject, NSTextViewDelegate {
 
     func textDidChange(_ notification: Notification) {
         isMakingEdit = false
-        shared.highlighter?.textDidChange()
+        shared.folding.layOut()
+        if let highlighter = shared.highlighter {
+            highlighter.textDidChange()
+        } else {
+            shared.folding.analyzePlainText(after: .milliseconds(120))
+        }
         // The file's other editors have the new text too.
         for editor in shared.editors.allObjects {
             editor.lineNumbers?.textDidChange()
             editor.find.textDidChange()
+            editor.finishFoldAnimation()
             if editor !== self { editor.textView.needsDisplay = true }
         }
         cursor.caretDidMove()
@@ -637,7 +817,9 @@ final class TextController: NSObject, NSTextViewDelegate {
         func moved(_ position: Int) -> Int {
             if position <= before.location { return position }
             if position >= NSMaxRange(before) { return position + storage.changeInLength }
-            return NSMaxRange(edited)
+            // Inside what was replaced: the same offset into the new text, not its end. A line command replaces
+            // whole lines and a Replace All one span from the first match to the last, so the end could be far off.
+            return edited.location + min(position - before.location, edited.length)
         }
         let selection = movedSelection ?? textView.selectedRange()
         let start = moved(selection.location)
@@ -649,9 +831,18 @@ final class TextController: NSObject, NSTextViewDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let self, let selection = self.movedSelection else { return }
             self.movedSelection = nil
-            let length = (self.textView.string as NSString).length
-            let location = min(selection.location, length)
-            let range = NSRange(location: location, length: min(selection.length, length - location))
+            let text = self.textView.string as NSString
+            // A caret kept at its offset into replaced text can fall between CR and LF or inside a surrogate pair:
+            // the start goes back to its character's start, the end on to its character's end.
+            func snapped(_ position: Int, forward: Bool) -> Int {
+                guard position > 0, position < text.length else { return min(position, text.length) }
+                let character = text.rangeOfComposedCharacterSequence(at: position)
+                guard character.location < position else { return position }
+                return forward ? NSMaxRange(character) : character.location
+            }
+            let location = snapped(selection.location, forward: false)
+            let end = selection.length == 0 ? location : max(snapped(NSMaxRange(selection), forward: true), location)
+            let range = NSRange(location: location, length: end - location)
             if self.textView.selectedRange() != range { self.textView.setSelectedRange(range) }
         }
     }
@@ -689,6 +880,7 @@ final class TextController: NSObject, NSTextViewDelegate {
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
+        shared.folding.reveal(textView.selectedRange())
         cursor.caretDidMove()
         lineNumbers?.setNeedsRedraw()
         scheduleStatusUpdate()
@@ -726,6 +918,7 @@ final class TextController: NSObject, NSTextViewDelegate {
             offset = NSMaxRange(text.lineRange(for: NSRange(location: offset, length: 0)))
             current += 1
         }
+        offset = shared.folding.visibleOffset(for: offset)
         guard let layoutManager = textView.textLayoutManager,
               let contentManager = layoutManager.textContentManager,
               let location = contentManager.location(layoutManager.documentRange.location, offsetBy: offset),
@@ -790,10 +983,13 @@ struct TextViewHost: NSViewRepresentable {
             editorView.frame = bounds
             editorView.autoresizingMask = [.width, .height]
             addSubview(editorView)
+            // Sized now, so that a line gone to before the next layout pass is scrolled to.
+            if window != nil { editorView.layoutSubtreeIfNeeded() }
             current = controller
             DispatchQueue.main.async { [weak self] in
                 if takesFocus { self?.focus(controller) }
-                controller.didAppear()
+                // Before then an editor that hasn't been shown has no size to scroll in.
+                if self?.window != nil { controller.didAppear() }
             }
         }
 
@@ -809,9 +1005,22 @@ struct TextViewHost: NSViewRepresentable {
             }
         }
 
+        /// A preview takes the whole card, and this view with the editor out of it.
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            guard window != nil, newWindow == nil, let current, current.view.superview === self else { return }
+            current.willDisappear()
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            guard let window, let controller = awaitingFocus else { return }
+            guard let window else { return }
+            // Once the view has been laid out there.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.window != nil, let current, current.view.superview === self else { return }
+                current.didAppear()
+            }
+            guard let controller = awaitingFocus else { return }
             awaitingFocus = nil
             // Only if it's still the editor this host shows.
             if controller === current, controller.view.superview === self, EditorFocus.mayTake(in: window) {

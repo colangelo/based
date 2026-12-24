@@ -28,6 +28,17 @@ final class EditorTextView: NSTextView {
         didSet { if rulers != oldValue { needsDisplay = true } }
     }
 
+    /// The folds of the text, which its other editors share.
+    var folding: CodeFolding?
+    /// The block the pointer is on in the folding ribbon.
+    var pointedOutRegion: FoldingRegion? {
+        didSet { if pointedOutRegion != oldValue { needsDisplay = true } }
+    }
+    /// Opens a folded region, or folds an open one.
+    var onToggleFold: ((FoldingRegion) -> Void)?
+    /// Runs Fold, Unfold, Fold All or Unfold All (see EditorTextView+Folding.swift).
+    var onFoldCommand: ((FoldCommand) -> Void)?
+
     /// The cursor of the Cursor settings (`Based/Cursor`), told when the text view's layout, window or focus changes.
     weak var cursor: EditorCursor?
 
@@ -159,8 +170,18 @@ final class EditorTextView: NSTextView {
     override func mouseMoved(with event: NSEvent) {
         if isCovered?(event.locationInWindow) == true {
             NSCursor.arrow.set()
+        } else if foldBadge(at: convert(event.locationInWindow, from: nil)) != nil {
+            NSCursor.pointingHand.set()
         } else {
             super.mouseMoved(with: event)
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if let region = foldBadge(at: convert(event.locationInWindow, from: nil)) {
+            onToggleFold?(region)
+        } else {
+            super.mouseDown(with: event)
         }
     }
 
@@ -213,6 +234,7 @@ final class EditorTextView: NSTextView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
+        drawPointedOutRegion(in: dirtyRect)
         drawExtraSelections(in: dirtyRect)
         if showsIndentGuides {
             drawIndentGuides(in: dirtyRect)
@@ -222,6 +244,7 @@ final class EditorTextView: NSTextView {
         }
         drawRulers(in: dirtyRect)
         drawFindCurrentMatch()
+        drawFoldBadges(in: dirtyRect)
     }
 
     /// The current find match: a box in Based's accent, as VS Code draws it.

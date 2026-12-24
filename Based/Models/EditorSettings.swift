@@ -4,7 +4,7 @@ import Observation
 extension Notification.Name {
     static let editorFontSizeDidChange = Notification.Name("EditorFontSizeDidChange")
     static let editorWrapDidChange = Notification.Name("EditorWrapDidChange")
-    /// Font, tab width, line numbers, indent guides or the minimap changed.
+    /// Font, tab width, line numbers, the folding ribbon, indent guides or the minimap changed.
     static let editorSettingsDidChange = Notification.Name("EditorSettingsDidChange")
     static let syntaxThemeDidChange = Notification.Name("SyntaxThemeDidChange")
     static let changesLayoutDidChange = Notification.Name("ChangesLayoutDidChange")
@@ -34,6 +34,7 @@ final class EditorSettings {
         static let tabWidth = "editorTabWidth"
         static let indentsWithTabs = "editorIndentsWithTabs"
         static let showsLineNumbers = "editorShowsLineNumbers"
+        static let showsFoldingRibbon = "editorShowsFoldingRibbon"
         static let showsIndentGuides = "editorShowsIndentGuides"
         static let showsMinimap = "editorShowsMinimap"
         static let showsInvisibles = "editorShowsInvisibles"
@@ -51,10 +52,12 @@ final class EditorSettings {
         static let restoresTabs = "restoresOpenTabs"
         static let reopensWindows = "reopensWindows"
         static let pinsParentFolders = "fileTreePinsParentFolders"
+        static let previewsFilesWithArrowKeys = "fileTreePreviewsFilesWithArrowKeys"
         static let readingTheme = "readingTheme"
         static let readingFont = "readingFont"
         static let readingSize = "readingSize"
         static let readingWidth = "readingWidth"
+        static let previewsMarkdown = "editorPreviewsMarkdown"
     }
 
     /// Font size of the editor text; the line-number gutter scales with it.
@@ -153,6 +156,16 @@ final class EditorSettings {
         didSet {
             guard showsLineNumbers != oldValue else { return }
             store(showsLineNumbers, Key.showsLineNumbers, isDefault: showsLineNumbers)
+            NotificationCenter.default.post(name: .editorSettingsDidChange, object: self)
+        }
+    }
+
+    /// A strip beside the text that shows its blocks, and folds them when clicked.
+    /// Off, nothing is folded.
+    var showsFoldingRibbon: Bool {
+        didSet {
+            guard showsFoldingRibbon != oldValue else { return }
+            store(showsFoldingRibbon, Key.showsFoldingRibbon, isDefault: showsFoldingRibbon)
             NotificationCenter.default.post(name: .editorSettingsDidChange, object: self)
         }
     }
@@ -373,6 +386,15 @@ final class EditorSettings {
         }
     }
 
+    /// A file the keys reach in the file tree (↑ / ↓, ⌃N / ⌃P) shows in its pane's preview tab, which the next one
+    /// takes over, and the keyboard stays in the tree. Off, the keys only select (#21).
+    var previewsFilesWithArrowKeys: Bool {
+        didSet {
+            guard previewsFilesWithArrowKeys != oldValue else { return }
+            store(previewsFilesWithArrowKeys, Key.previewsFilesWithArrowKeys, isDefault: !previewsFilesWithArrowKeys)
+        }
+    }
+
     // MARK: Reading (the Markdown preview, #124)
 
     /// What a new window's `ReadingStyle` starts from. ac's picks on the pages: rounded, large, wide; the theme
@@ -393,6 +415,14 @@ final class EditorSettings {
     }
     var readingWidth: ReadingWidth {
         didSet { storeReading(readingWidth, oldValue, Key.readingWidth, Self.defaultReadingWidth) }
+    }
+
+    /// Whether a new window opens Markdown files in their preview rather than their source.
+    var previewsMarkdown: Bool {
+        didSet {
+            guard previewsMarkdown != oldValue else { return }
+            store(previewsMarkdown, Key.previewsMarkdown, isDefault: !previewsMarkdown)
+        }
     }
 
     private func storeReading<T: ReadingChoice>(_ value: T, _ oldValue: T, _ key: String, _ defaultValue: T) {
@@ -419,6 +449,7 @@ final class EditorSettings {
         tabWidth = Self.tabWidths.contains(storedTabWidth) ? storedTabWidth : 4
         indentsWithTabs = defaults.bool(forKey: Key.indentsWithTabs)
         showsLineNumbers = defaults.object(forKey: Key.showsLineNumbers) as? Bool ?? true
+        showsFoldingRibbon = defaults.object(forKey: Key.showsFoldingRibbon) as? Bool ?? true
         showsIndentGuides = defaults.object(forKey: Key.showsIndentGuides) as? Bool ?? true
         showsMinimap = defaults.bool(forKey: Key.showsMinimap)
         showsInvisibles = defaults.bool(forKey: Key.showsInvisibles)
@@ -437,10 +468,12 @@ final class EditorSettings {
         restoresTabs = defaults.object(forKey: Key.restoresTabs) as? Bool ?? true
         reopensWindows = defaults.object(forKey: Key.reopensWindows) as? Bool ?? true
         pinsParentFolders = defaults.object(forKey: Key.pinsParentFolders) as? Bool ?? true
+        previewsFilesWithArrowKeys = defaults.bool(forKey: Key.previewsFilesWithArrowKeys)
         readingTheme = defaults.string(forKey: Key.readingTheme).flatMap(ReadingTheme.init(rawValue:)) ?? Self.defaultReadingTheme
         readingFont = defaults.string(forKey: Key.readingFont).flatMap(ReadingFont.init(rawValue:)) ?? Self.defaultReadingFont
         readingSize = defaults.string(forKey: Key.readingSize).flatMap(ReadingSize.init(rawValue:)) ?? Self.defaultReadingSize
         readingWidth = defaults.string(forKey: Key.readingWidth).flatMap(ReadingWidth.init(rawValue:)) ?? Self.defaultReadingWidth
+        previewsMarkdown = defaults.bool(forKey: Key.previewsMarkdown)
     }
 
     private func store(_ value: Any?, _ key: String, isDefault: Bool) {

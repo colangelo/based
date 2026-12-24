@@ -8,22 +8,29 @@ import Markdown
 /// inline formatting in headings, gives headings `id`s for `#anchor` links, colors
 /// fenced code with Based's syntax highlighter, and tags each block with
 /// `data-line` (its 1-based source line) so the preview can scroll to, and report,
-/// a position in the source.
+/// a position in the source. Mermaid sequence diagrams are drawn (see `SequenceDiagram`).
 nonisolated struct MarkdownHTMLRenderer: MarkupWalker {
     private(set) var result = ""
     private var usedAnchors: [String: Int] = [:]
     private var tableAlignments: [Table.ColumnAlignment?] = []
     private var inTableHead = false
     private var column = 0
+    /// The document's sequence diagrams, drawn before the walk, by their code.
+    private var diagrams: [String: SequenceDiagram] = [:]
 
-    static func render(_ markdown: String) -> String {
+    static func render(_ markdown: String) async -> String {
         var renderer = MarkdownHTMLRenderer()
+        let document: Document
         if let (frontmatter, body) = MarkdownFrontmatter.split(markdown) {
             renderer.result = html(for: frontmatter)
-            renderer.visit(Document(parsing: body))
+            document = Document(parsing: body)
         } else {
-            renderer.visit(Document(parsing: markdown))
+            document = Document(parsing: markdown)
         }
+        var finder = DiagramFinder()
+        finder.visit(document)
+        renderer.diagrams = await SequenceDiagram.draw(finder.codes)
+        renderer.visit(document)
         return renderer.result
     }
 
@@ -63,6 +70,12 @@ nonisolated struct MarkdownHTMLRenderer: MarkupWalker {
     }
 
     mutating func visitCodeBlock(_ codeBlock: CodeBlock) {
+        // One that can't be drawn, as when it's half typed or past a cap, shows as code.
+        if SequenceDiagram.isCandidate(codeBlock.code, fenceName: codeBlock.language),
+           let diagram = diagrams[codeBlock.code] {
+            result += "<div class=\"diagram\"\(line(codeBlock)) style=\"--natural-width: \(diagram.width)px\">\(diagram.svg)</div>\n"
+            return
+        }
         let language = codeBlock.language.flatMap(SyntaxLanguage.init(fenceName:))
         let languageClass = codeBlock.language.map { " class=\"language-\(Self.escape($0))\"" } ?? ""
         result += "<pre\(line(codeBlock))><code\(languageClass)>"
@@ -266,5 +279,14 @@ nonisolated struct MarkdownHTMLRenderer: MarkupWalker {
             start = end
         }
         return html
+    }
+}
+
+/// The code of a document's blocks that may be sequence diagrams, in reading order.
+nonisolated private struct DiagramFinder: MarkupWalker {
+    var codes: [String] = []
+
+    mutating func visitCodeBlock(_ codeBlock: CodeBlock) {
+        if SequenceDiagram.isCandidate(codeBlock.code, fenceName: codeBlock.language) { codes.append(codeBlock.code) }
     }
 }

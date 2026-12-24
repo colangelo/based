@@ -41,9 +41,9 @@ nonisolated enum PreviewFormat: Sendable {
 
     /// The body of the preview page for the file's `text`. An HTML file is its own
     /// page, shown as it is.
-    func html(for text: String) -> String {
+    func html(for text: String) async -> String {
         switch self {
-        case .markdown: MarkdownHTMLRenderer.render(text)
+        case .markdown: await MarkdownHTMLRenderer.render(text)
         case .csv: CSVHTMLRenderer.render(text)
         case .tsv: CSVHTMLRenderer.render(text, delimiter: "\t")
         case .html: text

@@ -32,7 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Quitting asks about unsaved files in each project window first, in a sheet,
     /// so the answer comes back later.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard UnsavedChangesGuard.GuardView.hasUnsavedChanges else {
+        guard UnsavedChangesGuard.GuardView.needsConfirmation else {
             OpenWindowsStore.shared.freeze()
             return .terminateNow
         }

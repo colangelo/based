@@ -35,6 +35,7 @@ enum SettingsSearchIndex {
         SettingsSearchEntry("general.reopensWindows", "Reopen windows when Based starts again", section: "Projects", pane: .general, ["restore", "relaunch", "startup", "session"]),
         SettingsSearchEntry("general.restoresTabs", "Reopen a project’s tabs where you left them", section: "Projects", pane: .general, ["restore", "session", "resume"]),
         SettingsSearchEntry("general.pinsParentFolders", "Keep parent folders in view while scrolling the file tree", section: "Projects", pane: .general, ["sticky", "pin", "sidebar", "explorer"]),
+        SettingsSearchEntry("general.previewsFilesWithArrowKeys", "Show files in a preview tab as the arrow keys reach them in the file tree", section: "Projects", pane: .general, ["preview", "tab", "italic", "arrow", "keys", "sidebar", "explorer", "navigate"]),
         SettingsSearchEntry("general.fetches", "Fetch from a project’s git remote every few minutes", section: "Projects", pane: .general, ["git", "remote", "pull", "ssh", "automatic"]),
         SettingsSearchEntry("general.appIcon", "App Icon", section: "App Icon", pane: .general, ["dock", "design", "logo", "app switcher", "preview"]),
         SettingsSearchEntry("general.appIcon.theme", "Theme", section: "App Icon", pane: .general, ["light", "dark", "black", "system", "tile", "dock", "icon"]),
@@ -69,6 +70,8 @@ enum SettingsSearchIndex {
 
     private static let editor: [SettingsSearchEntry] = [
         SettingsSearchEntry("editor.lineNumbers", "Show line numbers", section: "Display", pane: .editor, ["gutter"]),
+        SettingsSearchEntry("editor.foldingRibbon", "Show code folding ribbon", section: "Display", pane: .editor,
+                            ["fold", "unfold", "collapse", "expand", "gutter"]),
         SettingsSearchEntry("editor.indentGuides", "Show indent guides", section: "Display", pane: .editor, ["whitespace", "vertical lines"]),
         SettingsSearchEntry("editor.rulers", "Rulers", section: "Display", pane: .editor, ["column", "80", "120", "margin", "line length"]),
         SettingsSearchEntry("editor.minimap", "Show minimap", section: "Display", pane: .editor, ["overview", "outline", "scroll map"]),

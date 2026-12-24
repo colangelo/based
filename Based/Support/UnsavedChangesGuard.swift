@@ -55,7 +55,7 @@ struct UnsavedChangesGuard: NSViewRepresentable {
             guard let window, proxy == nil || window.delegate !== proxy else { return }
             let proxy = WindowDelegateProxy(
                 original: window.delegate,
-                needsConfirmation: { [weak self] in self?.workspace?.hasUnsavedChanges == true },
+                needsConfirmation: { [weak self] in self?.workspace?.needsClosingConfirmation == true },
                 confirm: { [weak self] window, proceed in
                     guard let workspace = self?.workspace else { return proceed(true) }
                     workspace.confirmClosing(in: window, completion: proceed)
@@ -67,16 +67,16 @@ struct UnsavedChangesGuard: NSViewRepresentable {
 
         // MARK: Quitting
 
-        /// Asks about unsaved files in each project window in turn. `completion(false)`
+        /// Asks about unsaved files and running terminal programs in each project window in turn. `completion(false)`
         /// if the user cancelled in any of them.
         static func confirmQuitting(completion: @escaping (Bool) -> Void) {
             confirm(pending[...], completion: completion)
         }
 
-        static var hasUnsavedChanges: Bool { !pending.isEmpty }
+        static var needsConfirmation: Bool { !pending.isEmpty }
 
         private static var pending: [GuardView] {
-            all.allObjects.filter { $0.window != nil && $0.workspace?.hasUnsavedChanges == true }
+            all.allObjects.filter { $0.window != nil && $0.workspace?.needsClosingConfirmation == true }
         }
 
         private static func confirm(_ views: ArraySlice<GuardView>, completion: @escaping (Bool) -> Void) {

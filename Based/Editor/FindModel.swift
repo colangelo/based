@@ -141,14 +141,16 @@ final class FindModel {
         }
         guard !ranges.isEmpty else { NSSound.beep(); return }
         guard textView.shouldChangeText(inRanges: ranges.map { NSValue(range: $0) }, replacementStrings: replacements) else { return }
-        storage.beginEditing()
-        for (range, replacement) in zip(ranges, replacements).reversed() {
-            storage.replaceCharacters(in: range, with: replacement)
+        // As a line command does: undo puts the selection back rather than selecting every replaced text.
+        textView.makeEdit(actionName: "Replace All") {
+            storage.beginEditing()
+            for (range, replacement) in zip(ranges, replacements).reversed() {
+                storage.replaceCharacters(in: range, with: replacement)
+            }
+            storage.endEditing()
+            textView.didChangeText()
+            search(from: searchOrigin)
         }
-        storage.endEditing()
-        textView.didChangeText()
-        textView.undoManager?.setActionName("Replace All")
-        search(from: searchOrigin)
     }
 
     /// The replacement for the match that starts at `range`. A regex template is expanded from the match found

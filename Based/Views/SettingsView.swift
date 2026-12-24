@@ -246,6 +246,9 @@ private struct GeneralSettingsPane: View {
                     .settingsRow("general.restoresTabs")
                 Toggle("Keep parent folders in view while scrolling the file tree", isOn: $settings.pinsParentFolders)
                     .settingsRow("general.pinsParentFolders")
+                Toggle("Show files in a preview tab as the arrow keys reach them in the file tree", isOn: $settings.previewsFilesWithArrowKeys)
+                    .settingsRow("general.previewsFilesWithArrowKeys")
+                    .help("With ↑ / ↓ or ⌃P / ⌃N, each file opens in one tab with its name in italics, and the keyboard stays in the tree. Click or edit a file to keep its tab. When this is off, the keys only select, and ⌘O or ⌘↓ opens the file.")
                 Toggle("Fetch from a project’s git remote every few minutes", isOn: $settings.fetchesAutomatically)
                     .settingsRow("general.fetches")
                     .help("Keeps the count of commits to pull current without pressing Fetch. If you approve each use of your SSH key, you’d be asked each time.")
@@ -527,6 +530,8 @@ private struct EditorSettingsPane: View {
             Section("Display") {
                 Toggle("Show line numbers", isOn: $settings.showsLineNumbers)
                     .settingsRow("editor.lineNumbers")
+                Toggle("Show code folding ribbon", isOn: $settings.showsFoldingRibbon)
+                    .settingsRow("editor.foldingRibbon")
                 Toggle("Show indent guides", isOn: $settings.showsIndentGuides)
                     .settingsRow("editor.indentGuides")
                 RulersField(settings: settings)

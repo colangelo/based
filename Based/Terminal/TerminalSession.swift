@@ -37,6 +37,12 @@ final class TerminalSession {
     @ObservationIgnored private let shell: String
     @ObservationIgnored private let directory: URL
     @ObservationIgnored private var process: TerminalProcess?
+    @ObservationIgnored private var startedAt: Date?
+    @ObservationIgnored private var lastBell = Date.distantPast
+    /// Seconds after the start within which a shell that exits with an error is taken for failed.
+    private static let earlyExit = 2.0
+    /// Bells closer together than this seconds are dropped.
+    private static let bellInterval = 0.5
     @ObservationIgnored private var size: TerminalProcess.Size?
     @ObservationIgnored private var cellPixelSize: (width: UInt32, height: UInt32) = (0, 0)
     @ObservationIgnored private var isDark = false
@@ -140,16 +146,45 @@ final class TerminalSession {
     }
 
     private func start(size: TerminalProcess.Size) {
+        startedAt = .now
+        // The shell starts in the home folder when it can't enter this one: said first, as the
+        // project's terminal would otherwise run `rm -rf build` in the wrong place.
+        if !FileManager.default.isExecutableFile(atPath: directory.path) {
+            receive(Data("Based couldn’t enter \(directory.path); starting in ~.\r\n".utf8))
+        }
         process = TerminalProcess(
             shell: shell,
             directory: directory,
             size: size,
             onOutput: { [weak self] in self?.receive($0) },
-            onExit: { [weak self] in self?.onExit?() }
+            onExit: { [weak self] in self?.shellExited(status: $0) }
         )
         if process == nil {
             receive(Data("Based couldn’t start \(shell).\r\n".utf8))
         }
+    }
+
+    /// A shell that fails within a moment of starting (a fatal error in `.zshrc`) keeps its tab, with
+    /// what it printed and its status, instead of closing before anyone can read why (#103).
+    private func shellExited(status: Int32) {
+        guard status != 0, let startedAt, Date.now.timeIntervalSince(startedAt) < Self.earlyExit else {
+            onExit?()
+            return
+        }
+        // After the last of its output, which a separate read may still be handing over.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            self?.receive(Data("\r\n[process exited with status \(status)]\r\n".utf8))
+        }
+    }
+
+    /// A program printed BEL. A flood of them (`cat` of a binary file) rings once, and a terminal that
+    /// isn't showing, which keeps running, doesn't ring at all.
+    fileprivate func ringBell() {
+        guard let view, view.window != nil, !view.isHiddenOrHasHiddenAncestor else { return }
+        let now = Date.now
+        guard now.timeIntervalSince(lastBell) >= Self.bellInterval else { return }
+        lastBell = now
+        NSSound.beep()
     }
 
     // MARK: Output
@@ -295,6 +330,9 @@ final class TerminalSession {
         ghostty_terminal_scroll_viewport(terminal, GhosttyTerminalScrollViewport(tag: GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM, value: .init()))
         view.terminalDidChange()
     }
+
+    /// A program the shell started is running, which closing the terminal would end.
+    var hasRunningJob: Bool { process?.hasRunningJob == true }
 
     /// Clears the screen and the history, like ⌘K in Terminal. Based's own screen and
     /// history only, when a program is running in front of the shell.
@@ -493,7 +531,7 @@ private nonisolated func terminalWritePty(_ terminal: GhosttyTerminal?, _ userda
 }
 
 private nonisolated func terminalBell(_ terminal: GhosttyTerminal?, _ userdata: UnsafeMutableRawPointer?) {
-    MainActor.assumeIsolated { NSSound.beep() }
+    MainActor.assumeIsolated { session(userdata)?.ringBell() }
 }
 
 private nonisolated func terminalTitleChanged(_ terminal: GhosttyTerminal?, _ userdata: UnsafeMutableRawPointer?) {

@@ -8,6 +8,9 @@ struct FileTreeView: View {
     @State private var pinnedFolders = PinnedFolderTracker()
     @State private var draggedURL: URL?
     @State private var isRestoringSelection = false
+    /// How the list or the keys came to make the selection change that's about to be handled; `nil` for one made
+    /// elsewhere.
+    @State private var listSelectionSource: WorkspaceModel.SelectionSource?
     @FocusState private var isTreeFocused: Bool
 
     var body: some View {
@@ -48,6 +51,8 @@ struct FileTreeView: View {
             }
         }
         .onChange(of: workspace.selection) { old, new in
+            let source = listSelectionSource ?? .elsewhere
+            listSelectionSource = nil
             if let dragged = draggedURL {
                 draggedURL = nil
                 if new == dragged {
@@ -60,9 +65,9 @@ struct FileTreeView: View {
                 isRestoringSelection = false
                 return
             }
-            // Keys move the selection only; a click opens, and ⌘O, ⌘↓ or Return open on purpose.
-            guard !EditorFocus.isKeyboardEvent else { return }
-            workspace.handleSelectionChange()
+            // Keys pass over rows: a click opens, and ⌘O, ⌘↓ or Return open on purpose (#21), unless Settings
+            // shows passed files in a preview tab.
+            workspace.handleSelectionChange(from: source)
         }
     }
 
@@ -147,12 +152,27 @@ struct FileTreeView: View {
     /// selection highlight from 10pt to the card inset (6pt) from the window's edge.
     static let listLeadingOutset: CGFloat = 4
 
+    /// The selection as the list changes it, which it does while it handles the key or the click: the only time to
+    /// tell one from the other. Changes made elsewhere (a tab was selected, a new folder revealed) don't come
+    /// through here.
+    private var listSelection: Binding<URL?> {
+        Binding(
+            get: { workspace.selection },
+            set: { url in
+                guard url != workspace.selection else { return }
+                listSelectionSource = EditorFocus.isKeyboardEvent ? .keyboard : .click
+                workspace.selection = url
+            }
+        )
+    }
+
     private var tree: some View {
         let rows = visibleRows()
         return ScrollViewReader { proxy in
-            List(selection: $workspace.selection) {
+            List(selection: listSelection) {
                 if rows.isEmpty {
-                    Text(workspace.isFilteringTree ? "No files match “\(workspace.treeFilter)”" : "This project is empty")
+                    Text(workspace.isRootMissing ? "The project folder was moved or deleted"
+                         : workspace.isFilteringTree ? "No files match “\(workspace.treeFilter)”" : "This project is empty")
                         .font(.system(size: EditorSettings.shared.sidebarFontSize))
                         .foregroundStyle(.secondary)
                         .selectionDisabled()
@@ -286,6 +306,8 @@ struct FileTreeView: View {
                 workspace.dropTargetFolder = nil
             } onOptionClick: { url in
                 workspace.openInNewPane(url)
+            } onClick: { url in
+                workspace.treeRowWasClicked(url)
             })
             .overlay(alignment: .top) {
                 PinnedFolders(rows: rows, tracker: pinnedFolders, workspace: workspace)
@@ -330,6 +352,8 @@ struct FileTreeView: View {
         } else {
             next = offset > 0 ? 0 : files.count - 1
         }
+        // The home-row twins of the list's own ↑ / ↓ pass over rows as they do.
+        if files[next] != workspace.selection { listSelectionSource = .keyboard }
         workspace.selection = files[next]
         workspace.reveal(files[next])
     }
@@ -604,10 +628,11 @@ private struct TreeFilterField: View {
                     workspace.openSelection()
                 }
             if let result = workspace.treeFilterResult, workspace.isFilteringTree {
-                Text(result.matchCount.formatted())
+                Text(result.matchCount.formatted() + (result.isIndexLimited ? "+" : ""))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
-                    .help(result.matchCount == 1 ? "1 matching file" : "\(result.matchCount.formatted()) matching files")
+                    .help((result.matchCount == 1 ? "1 matching file" : "\(result.matchCount.formatted()) matching files")
+                          + (result.isIndexLimited ? " in the first \(ProjectFileIndex.maxFiles.formatted()) files" : ""))
             }
             if !workspace.treeFilter.isEmpty {
                 Button {
@@ -641,6 +666,8 @@ private struct FileTreeDragSource: NSViewRepresentable {
     let onDragEnd: () -> Void
     /// A file was clicked with ⌥ held, which opens it in a new pane.
     let onOptionClick: (URL) -> Void
+    /// A file or folder was clicked with no modifier.
+    let onClick: (URL) -> Void
 
     func makeNSView(context: Context) -> SourceView { SourceView() }
 
@@ -650,6 +677,7 @@ private struct FileTreeDragSource: NSViewRepresentable {
         view.onDragStart = onDragStart
         view.onDragEnd = onDragEnd
         view.onOptionClick = onOptionClick
+        view.onClick = onClick
     }
 
     static func dismantleNSView(_ view: SourceView, coordinator: ()) {
@@ -662,6 +690,7 @@ private struct FileTreeDragSource: NSViewRepresentable {
         var onDragStart: (URL) -> Void = { _ in }
         var onDragEnd: () -> Void = {}
         var onOptionClick: (URL) -> Void = { _ in }
+        var onClick: (URL) -> Void = { _ in }
         private var monitor: Any?
         private var press: Press?
         private var draggedPress: Press?
@@ -710,6 +739,7 @@ private struct FileTreeDragSource: NSViewRepresentable {
                 if let press, modifiers == .option, !press.url.hasDirectoryPath {
                     onOptionClick(press.url)
                 }
+                if let press, modifiers == [] { onClick(press.url) }
                 press = nil
             default:
                 press = nil

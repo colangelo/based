@@ -78,7 +78,7 @@ struct FileIcon: View {
         case .swift: ("swift", C.swift)
         case .javascript: ("curlybraces", C.yellow)
         case .typescript: ("curlybraces", C.blue)
-        case .json: ("curlybraces.square", C.amber)
+        case .json, .jsonc: ("curlybraces.square", C.amber)
         case .markdown: ("text.alignleft", C.indigo)
         case .html, .xml: (code, C.pink)
         case .css: ("paintbrush", C.purple)
@@ -90,7 +90,7 @@ struct FileIcon: View {
         case .php: (code, C.indigo)
         case .c, .cpp, .objectiveC: (code, C.blue)
         case .shell: ("terminal", C.green)
-        case .yaml, .toml: ("gearshape", C.steel)
+        case .yaml, .toml, .xcconfig: ("gearshape", C.steel)
         case .sql: ("cylinder", C.cyan)
         case .dockerfile: ("shippingbox", C.blue)
         case .makefile: ("hammer", C.brown)
@@ -123,7 +123,7 @@ struct LinkBadge: View {
 }
 
 /// Finder's icons for folders: custom icons, packages and the system's special
-/// folders look as they do there. Kept until files change on disk.
+/// folders look as they do there. Kept until the folder changes on disk or the project is refreshed.
 @MainActor @Observable
 final class FolderIcons {
     static let shared = FolderIcons()
@@ -149,6 +149,18 @@ final class FolderIcons {
         guard !icons.isEmpty else { return }
         icons.removeAll()
         generation += 1
+    }
+
+    /// Forgets the icons of `folders` (paths) and of the folders right inside them. Finder sets a folder's
+    /// icon in the folder (its `Icon\r` file) and on the folder's own entry, so the event names the folder
+    /// or its parent.
+    func forget(_ folders: Set<String>) {
+        let count = icons.count
+        icons = icons.filter { url, _ in
+            let path = url.path(percentEncoded: false).trimmingTrailingSlash
+            return !folders.contains(path) && !folders.contains((path as NSString).deletingLastPathComponent)
+        }
+        if icons.count != count { generation += 1 }
     }
 }
 

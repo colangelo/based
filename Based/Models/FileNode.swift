@@ -17,7 +17,7 @@ final class FileNode: Identifiable {
     private(set) var isIgnored: Bool
     /// Dims dotfiles. Off in a git repository, where its ignore rules decide what's
     /// dimmed and tracked dotfolders such as `.github` are part of the project.
-    private let dimsDotfiles: Bool
+    private var dimsDotfiles: Bool
     /// Ignore rules in effect for this node's parent folder.
     @ObservationIgnored private var inheritedRules: GitIgnoreStack
     /// Ignore rules for this folder's children: inherited ones plus its own .gitignore.
@@ -38,15 +38,22 @@ final class FileNode: Identifiable {
     /// The project root, with the repository's rules from outside the project:
     /// `info/exclude`, and the .gitignore files of the folders above it.
     convenience init(root url: URL) {
+        let state = Self.rootState(of: url)
+        self.init(
+            url: url, isDirectory: true, link: .none, relativePath: "", isIgnored: false,
+            dimsDotfiles: state.dimsDotfiles, inheritedRules: state.rules
+        )
+    }
+
+    /// The root's rules from outside the project, and whether it dims dotfiles. Read again on each reload, so
+    /// `git init` in an open folder or an edit of `info/exclude` shows without reopening the project.
+    private static func rootState(of url: URL) -> (rules: GitIgnoreStack, dimsDotfiles: Bool) {
         let repository = GitRepository.locate(containing: url)
         let rules = GitIgnoreStack.project(at: url, in: repository)
         // Also for a folder inside a repository, or a worktree, whose `.git` is a file;
         // not for one in a folder the repository ignores.
         let isRepository = repository != nil && rules != nil
-        self.init(
-            url: url, isDirectory: true, link: .none, relativePath: "", isIgnored: false,
-            dimsDotfiles: !isRepository, inheritedRules: rules ?? GitIgnoreStack()
-        )
+        return (rules ?? GitIgnoreStack(), !isRepository)
     }
 
     private init(
@@ -72,7 +79,11 @@ final class FileNode: Identifiable {
     /// Ignore rules are re-read too, so editing a .gitignore updates the dimming.
     func reload() {
         // The project root's rules come from outside it, which may have changed too.
-        if isDirectory, relativePath.isEmpty { inheritedRules = GitIgnoreStack.project(at: url) }
+        if isDirectory, relativePath.isEmpty {
+            let state = Self.rootState(of: url)
+            inheritedRules = state.rules
+            dimsDotfiles = state.dimsDotfiles
+        }
         guard isDirectory, let old = children else { return }
         childRules = nil
         let existing = Dictionary(old.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
@@ -82,6 +93,7 @@ final class FileNode: Identifiable {
             else { return node }
             kept.isIgnored = node.isIgnored
             kept.inheritedRules = node.inheritedRules
+            kept.dimsDotfiles = node.dimsDotfiles
             return kept
         }
         children = fresh

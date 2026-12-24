@@ -16,6 +16,9 @@ final class SyntaxHighlighter {
     /// own view, when this isn't given.
     var isComposing: (() -> Bool)?
 
+    /// Gets the tokens of each pass, and the copy of the text they were found in.
+    var didTokenize: ((NSString, [SyntaxToken]) -> Void)?
+
     /// Above this many UTF-16 units, highlighting is skipped entirely.
     private static let maxLength = 2_000_000
     /// Up to this size the first pass runs synchronously, so files open already colored.
@@ -36,7 +39,10 @@ final class SyntaxHighlighter {
         guard let storage = textView?.textStorage, storage.length <= Self.maxLength else { return }
         if storage.length <= Self.synchronousLength {
             generation += 1
-            apply(tokenizer.tokenize(snapshot(of: storage)))
+            let text = snapshot(of: storage)
+            let tokens = tokenizer.tokenize(text)
+            apply(tokens)
+            didTokenize?(text, tokens)
         } else {
             schedule(after: .zero)
         }
@@ -65,6 +71,7 @@ final class SyntaxHighlighter {
 
             guard !Task.isCancelled, expected == self.generation else { return }
             self.apply(tokens)
+            self.didTokenize?(text, tokens)
         }
     }
 

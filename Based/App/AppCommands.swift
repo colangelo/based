@@ -154,7 +154,7 @@ struct AppCommands: Commands {
             // A fixed title: renaming the item while a terminal had focus let ⌘W close the window.
             Button("Close Tab") {
                 if let workspace, workspace.terminal?.isFocused == true {
-                    workspace.closeTerminal()
+                    workspace.requestCloseTerminal()
                 } else if let workspace, workspace.activeTab != nil {
                     workspace.closeActiveTab()
                 } else if let workspace, workspace.layout.isSplit {
@@ -178,7 +178,7 @@ struct AppCommands: Commands {
             .keybindShortcut(for: .toggleSidebar, keybinds)
             .disabled(workspace == nil)
 
-            // ⇧⌘E, ⇧⌘F, ⇧⌘S, ⇧⌘T and ⇧⌘J are also handled by KeyWorkspace.installKeyboardShortcuts().
+            // ⇧⌘E, ⇧⌘F, ⌥⇧⌘F, ⇧⌘S, ⇧⌘T and ⇧⌘J are also handled by KeyWorkspace.installKeyboardShortcuts().
             Button("Explorer") { workspace?.focusExplorer() }
                 .keybindShortcut(for: .explorer, keybinds)
                 .disabled(workspace == nil)
@@ -191,6 +191,10 @@ struct AppCommands: Commands {
 
             Button("Find in Project") { workspace?.showSearch() }
                 .keybindShortcut(for: .findInProject, keybinds)
+                .disabled(workspace == nil)
+
+            Button("Replace in Project") { workspace?.showReplace() }
+                .keybindShortcut(for: .replaceInProject, keybinds)
                 .disabled(workspace == nil)
 
             Button("Source Control") { workspace?.showChanges() }
@@ -463,6 +467,17 @@ struct AppCommands: Commands {
 
             editorAction("Add Caret Above", #selector(EditorTextView.addCaretAbove(_:)), .addCaretAbove)
             editorAction("Add Caret Below", #selector(EditorTextView.addCaretBelow(_:)), .addCaretBelow)
+
+            Divider()
+
+            // With the ribbon off nothing can be folded (Settings › Editor).
+            Group {
+                editorAction("Fold", #selector(EditorTextView.foldCode(_:)), .fold)
+                editorAction("Unfold", #selector(EditorTextView.unfoldCode(_:)), .unfold)
+                editorAction("Fold All", #selector(EditorTextView.foldAllCode(_:)), .foldAll)
+                editorAction("Unfold All", #selector(EditorTextView.unfoldAllCode(_:)), .unfoldAll)
+            }
+            .disabled(!settings.showsFoldingRibbon)
         }
     }
 

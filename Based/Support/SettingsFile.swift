@@ -39,7 +39,7 @@ final class SettingsFile {
         } else {
             write()
         }
-        watcher = ProjectWatcher(url: folder) { [weak self] in self?.apply() } onGitChange: {}
+        watcher = ProjectWatcher(url: folder) { [weak self] _ in self?.apply() } onGitChange: {}
     }
 
     /// A setting changed in Based: the file follows, once for a burst of changes.
@@ -286,6 +286,7 @@ final class SettingsFile {
         },
         bool("editor.insertTabs", "Indent new files with tabs instead of spaces.", false, \.indentsWithTabs),
         bool("editor.lineNumbers", "Line numbers in the gutter.", true, \.showsLineNumbers),
+        bool("editor.foldingRibbon", "A strip beside the line numbers that shows the blocks and folds them; false opens every fold.", true, \.showsFoldingRibbon),
         bool("editor.indentGuides", "Indent guides.", true, \.showsIndentGuides),
         bool("editor.minimap", "An overview of the file down the right edge.", false, \.showsMinimap),
         bool("editor.invisibles", "Spaces, tabs and line ends as faint marks (·, →, ¬).", false, \.showsInvisibles),
@@ -317,6 +318,7 @@ final class SettingsFile {
         choice("preview.font", "A new window's Markdown preview font.", EditorSettings.defaultReadingFont, \.readingFont),
         choice("preview.size", "A new window's Markdown preview text size; ⌘+ and ⌘− scale it with the editor's.", EditorSettings.defaultReadingSize, \.readingSize),
         choice("preview.width", "A new window's Markdown preview text column.", EditorSettings.defaultReadingWidth, \.readingWidth),
+        bool("preview.markdown", "A new window opens Markdown in its preview; each window then keeps its last choice.", false, \.previewsMarkdown),
 
         Entry(key: "window.colorStyle", help: "How a window shows its color: \(WindowColorStyle.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ", ")).",
               defaultValue: WindowColors.defaultStyle.rawValue, current: { WindowColors.shared.style.rawValue }) { value in
@@ -369,6 +371,7 @@ final class SettingsFile {
             return true
         },
         bool("sidebar.pinParentFolders", "Keep parent folders in view while scrolling the file tree.", true, \.pinsParentFolders),
+        bool("sidebar.previewWithArrowKeys", "Show a file in a preview tab when the arrow keys reach it in the file tree.", false, \.previewsFilesWithArrowKeys),
 
         bool("projects.reopenWindows", "Reopen windows when Based starts again.", true, \.reopensWindows),
         bool("projects.restoreTabs", "Reopen a project's tabs where you left them.", true, \.restoresTabs),

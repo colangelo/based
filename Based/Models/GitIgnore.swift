@@ -1,5 +1,24 @@
 import Foundation
 
+/// Reads files that another program controls (ignore files, the files Find in Project searches) without
+/// blocking on one that is not a regular file.
+nonisolated enum RegularFile {
+    /// `nil` when `url` can't be opened. An empty `Data` when it is not a regular file or holds more than
+    /// `maxSize` bytes. Opening follows a link, so a link to a regular file reads, and one to `/dev/zero` or a
+    /// FIFO does not. The type and size come from the open descriptor, not from the path beforehand, so a FIFO
+    /// put in the file's place between the check and the read can't block it; `O_NONBLOCK` keeps the open itself
+    /// from waiting for a FIFO's writer. The read is capped too, in case the file grows after the check.
+    static func read(_ url: URL, maxSize: Int) -> Data? {
+        let descriptor = open(url.path(percentEncoded: false), O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC)
+        guard descriptor >= 0 else { return nil }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_size <= maxSize,
+              let data = try? handle.read(upToCount: maxSize + 1), data.count <= maxSize else { return Data() }
+        return data
+    }
+}
+
 /// The rules from one ignore file (a `.gitignore`, or `.git/info/exclude`), following
 /// the pattern format in `man gitignore`:
 ///
@@ -33,21 +52,8 @@ nonisolated struct GitIgnoreFile: @unchecked Sendable {
     static let maxFileSize = 1 << 20
 
     init?(base: String, url: URL, outerPath: String = "") {
-        guard let data = Self.readRegularFile(at: url) else { return nil }
+        guard let data = RegularFile.read(url, maxSize: Self.maxFileSize) else { return nil }
         self.init(base: base, contents: String(decoding: data, as: UTF8.self), outerPath: outerPath)
-    }
-
-    /// `nil` when `url` is missing. An empty `Data` when it is not a regular file (`stat` follows a symlink to
-    /// its target, so a link to a regular file reads, and one to `/dev/zero` or a FIFO does not) or holds
-    /// more than `maxFileSize` bytes. The read is capped too, in case the file changes after the check.
-    private static func readRegularFile(at url: URL) -> Data? {
-        var info = stat()
-        guard stat(url.path(percentEncoded: false), &info) == 0 else { return nil }
-        guard (info.st_mode & S_IFMT) == S_IFREG, info.st_size <= maxFileSize else { return Data() }
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: maxFileSize + 1), data.count <= maxFileSize else { return Data() }
-        return data
     }
 
     /// `true` / `false` when a rule decides `path` (relative to `base`), `nil` if none matches.

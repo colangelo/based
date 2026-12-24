@@ -245,12 +245,11 @@ final class ExternalOpener {
             target = relative.reduce(root) { $0.appending(path: $1, directoryHint: .isDirectory) }
                 .appending(path: url.lastPathComponent, directoryHint: .notDirectory)
         }
-        workspace.open(target)
+        let line = pendingLines.removeValue(forKey: CLIMessage.key(url))
+        workspace.open(target, preferSource: line != nil)
         if fromOutside { workspace.buffers[target]?.restrictForOutsideOpen() }
         workspace.reveal(target)
-        if let line = pendingLines.removeValue(forKey: CLIMessage.key(url)) {
-            workspace.goToLine(line)
-        }
+        if let line { workspace.goToLine(line) }
     }
 
     /// The open project window whose folder is exactly `folder`.

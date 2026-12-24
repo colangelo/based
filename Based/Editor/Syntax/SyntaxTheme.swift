@@ -45,6 +45,24 @@ nonisolated enum SyntaxTheme: String, CaseIterable, Identifiable, Sendable {
             : NSColor(white: 0, alpha: 0.10)
     }
 
+    /// The folding ribbon beside a block. Drawn once for each block a line is in, so
+    /// deeper ones come out darker.
+    static let foldingRibbon = translucent(light: 0.07, dark: 0.09)
+    /// The block the pointer is on in the ribbon, there and behind its text.
+    static let pointedOutRibbon = translucent(light: 0.28, dark: 0.34)
+    static let pointedOutRegion = translucent(light: 0.05, dark: 0.07)
+    /// Behind the "•••" of folded lines.
+    static let foldBadge = translucent(light: 0.12, dark: 0.18)
+
+    /// Black in light mode and white in dark mode, at these opacities.
+    private static func translucent(light: CGFloat, dark: CGFloat) -> NSColor {
+        NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+                ? NSColor(white: 1, alpha: dark)
+                : NSColor(white: 0, alpha: light)
+        }
+    }
+
     /// Marks for spaces, tabs and line ends: light gray, a little stronger than
     /// the indent guides so the small marks still read.
     static let invisible = NSColor(name: nil) { appearance in

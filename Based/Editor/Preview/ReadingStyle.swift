@@ -55,20 +55,25 @@ enum ReadingWidth: String, ReadingChoice {
     }
 }
 
-/// One window's reading choices (#124: per window, ac 2026-12-19). A new window starts from the defaults in
-/// `EditorSettings`, which View › Reading › Use for New Windows sets; the window's own choices end with it.
+/// One window's reading choices, and whether its Markdown opens as a preview (#124: per window, ac 2026-12-19). A
+/// new window starts from the defaults in `EditorSettings`, which View › Reading › Use for New Windows sets; the
+/// window's own choices end with it.
 @Observable
 final class ReadingStyle {
     var theme: ReadingTheme { didSet { if theme != oldValue { changed() } } }
     var font: ReadingFont { didSet { if font != oldValue { changed() } } }
     var size: ReadingSize { didSet { if size != oldValue { changed() } } }
     var width: ReadingWidth { didSet { if width != oldValue { changed() } } }
+    /// Markdown files open in their preview rather than their source: the choice last made in this window. It
+    /// changes how a file opens, not how a preview looks, so no preview restyles.
+    var previewsMarkdown: Bool
 
     init(settings: EditorSettings = .shared) {
         theme = settings.readingTheme
         font = settings.readingFont
         size = settings.readingSize
         width = settings.readingWidth
+        previewsMarkdown = settings.previewsMarkdown
     }
 
     /// Its previews restyle; the notification's object is this style, so other windows' previews don't.
@@ -81,6 +86,7 @@ final class ReadingStyle {
         settings.readingFont = font
         settings.readingSize = size
         settings.readingWidth = width
+        settings.previewsMarkdown = previewsMarkdown
     }
 
     /// The text size: the reading size, scaled as the editor font is from its default (⌘+ and ⌘−).

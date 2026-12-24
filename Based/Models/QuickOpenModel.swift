@@ -27,14 +27,17 @@ final class QuickOpenModel {
     private(set) var results: [QuickOpenResult] = []
     var selectedIndex = 0
     private(set) var isIndexing = false
+    /// The project has more files than the index takes (`ProjectFileIndex.maxFiles`).
+    private(set) var isIndexLimited = false
 
     @ObservationIgnored private var items: [QuickOpenItem] = [] {
         didSet { indexedURLs = Set(items.map(\.url)) }
     }
     @ObservationIgnored private var indexedURLs: Set<URL> = []
     @ObservationIgnored private var indexTask: Task<Void, Never>?
-    /// Most recently opened files first.
-    @ObservationIgnored private(set) var recentFiles: [URL] = []
+    /// Which files were opened how much lately, kept across launches and shared by every window (read again each
+    /// time the panel is shown).
+    @ObservationIgnored private var history = StoredUsageHistory.files.read()
 
     init(rootURL: URL) {
         self.rootURL = rootURL
@@ -48,15 +51,18 @@ final class QuickOpenModel {
     /// the previous index is shown meanwhile.
     func prepareForPresentation(activeFile: URL?, query: String = "") {
         self.activeFile = activeFile
+        history = StoredUsageHistory.files.read()
         self.query = query
         updateResults()
         presentationCount += 1
         reindex(activeFile: activeFile)
     }
 
-    /// Follows renamed files in the recent list.
+    /// Follows renamed files in the history.
     func noteMoved(_ transform: (URL) -> URL?) {
-        recentFiles = recentFiles.map { transform($0) ?? $0 }
+        StoredUsageHistory.files.change { history in
+            history.rename { path in transform(Self.url(path)).map(Self.key) }
+        }
     }
 
     /// From a trailing ":42" in the query: the line to go to.
@@ -67,9 +73,19 @@ final class QuickOpenModel {
     private(set) var presentationCount = 0
 
     func noteOpened(_ url: URL) {
-        recentFiles.removeAll { $0 == url }
-        recentFiles.insert(url, at: 0)
-        if recentFiles.count > 30 { recentFiles.removeLast() }
+        StoredUsageHistory.files.change { $0.noteUse(of: Self.key(url)) }
+    }
+
+    nonisolated private static func key(_ url: URL) -> String { url.path(percentEncoded: false) }
+    /// The index's form of a file URL, so a history entry and an indexed file are the same row.
+    nonisolated private static func url(_ key: String) -> URL { URL(filePath: key, directoryHint: .notDirectory) }
+
+    private var rootPrefix: String { rootURL.path(percentEncoded: false).trimmingTrailingSlash + "/" }
+
+    /// This project's recently used files, as `UsageHistory.recentKeys` orders them.
+    private func recentURLs() -> [URL] {
+        let prefix = rootPrefix
+        return history.recentKeys(excluding: activeFile.map(Self.key), where: { $0.hasPrefix(prefix) }).map(Self.url)
     }
 
     func moveSelection(by offset: Int) {
@@ -104,7 +120,9 @@ final class QuickOpenModel {
             var matches: [(QuickOpenItem, FuzzyMatch)] = []
             for item in items + ignoredRecentItems() {
                 if let match = FuzzyMatcher.match(query, in: item) {
-                    matches.append((item, match))
+                    // Files used a lot lately come first among close matches.
+                    let bonus = history.matchBonus(of: Self.key(item.url))
+                    matches.append((item, FuzzyMatch(score: match.score + bonus, positions: match.positions)))
                 }
             }
             matches.sort { lhs, rhs in
@@ -119,12 +137,11 @@ final class QuickOpenModel {
         selectedIndex = 0
     }
 
-    /// With no query: recently opened files (except the current one), then the rest by path.
+    /// With no query: the file opened before the current one, then the files used most lately (frecency), then the
+    /// rest by path.
     private func defaultResults() -> [QuickOpenResult] {
         let byURL = Dictionary((items + ignoredRecentItems()).map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
-        let recent = recentFiles
-            .filter { $0 != activeFile }
-            .compactMap { byURL[$0] }
+        let recent = recentURLs().compactMap { byURL[$0] }
         let recentSet = Set(recent.map(\.url))
         let rest = items.lazy.filter { !recentSet.contains($0.url) && $0.url != self.activeFile }
         return (recent.map { QuickOpenResult(item: $0, positions: [], isRecent: true) }
@@ -136,12 +153,12 @@ final class QuickOpenModel {
     /// Recently opened files the index left out (e.g. gitignored), so they can still
     /// be found again, as in VS Code.
     private func ignoredRecentItems() -> [QuickOpenItem] {
-        let rootPath = rootURL.path(percentEncoded: false).trimmingTrailingSlash
-        return recentFiles.compactMap { url in
+        let prefix = rootPrefix
+        return recentURLs().prefix(30).compactMap { url in
             guard !indexedURLs.contains(url) else { return nil }
             let path = url.path(percentEncoded: false)
-            guard path.hasPrefix(rootPath + "/"), FileManager.default.fileExists(atPath: path) else { return nil }
-            return QuickOpenItem(url: url, path: String(path.dropFirst(rootPath.count + 1)))
+            guard FileManager.default.fileExists(atPath: path) else { return nil }
+            return QuickOpenItem(url: url, path: String(path.dropFirst(prefix.count)))
         }
     }
 
@@ -152,11 +169,12 @@ final class QuickOpenModel {
         isIndexing = true
         let root = rootURL
         indexTask = Task { [weak self] in
-            let items = await Task.detached(priority: .userInitiated) {
+            let listing = await runDetached {
                 ProjectFileIndex.scan(root: root)
-            }.value
+            }
             guard let self, !Task.isCancelled else { return }
-            self.items = items
+            self.items = listing.items
+            self.isIndexLimited = listing.isLimited
             self.isIndexing = false
             let selected = self.selectedResult?.id
             self.updateResults()
@@ -168,6 +186,14 @@ final class QuickOpenModel {
     }
 }
 
+/// Runs `work` off the calling task, gives its result, and is cancelled with the caller. A bare `Task.detached`
+/// is not a child of the task that awaits it, so cancelling the caller left a full-project scan running.
+func runDetached<T: Sendable>(priority: TaskPriority = .userInitiated,
+                              _ work: @escaping @Sendable () -> T) async -> T {
+    let task = Task.detached(priority: priority, operation: work)
+    return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+}
+
 /// Lists a project's files for Quick Open, leaving out what git would ignore.
 /// Symbolic links are never followed: a link to a folder is left out (it could lead
 /// back up the tree or out of the project), and so is a link to a file outside the
@@ -176,22 +202,29 @@ final class QuickOpenModel {
 nonisolated enum ProjectFileIndex {
     static let maxFiles = 50_000
 
+    /// What a scan found.
+    struct Listing: Sendable {
+        var items: [QuickOpenItem] = []
+        /// The scan stopped at `maxFiles` with files left, rather than finding exactly that many.
+        var isLimited = false
+    }
+
     /// Always skipped, even without a .gitignore: version-control metadata,
     /// dependencies and build output.
     static let skippedFolders: Set<String> = [
         ".git", ".hg", ".svn", "node_modules", ".build", ".swiftpm", "DerivedData", "Pods",
     ]
 
-    static func scan(root: URL) -> [QuickOpenItem] {
+    static func scan(root: URL) -> Listing {
         let rootPath = root.path(percentEncoded: false).trimmingTrailingSlash
         // Where a link's target lies is judged on real paths (a project under /tmp is under /private/tmp).
         let realRootPath = root.resolvingSymlinksInPath().path(percentEncoded: false).trimmingTrailingSlash
         guard let enumerator = FileManager().enumerator(
             at: root,
-            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isRegularFileKey],
             options: [],
             errorHandler: { _, _ in true }
-        ) else { return [] }
+        ) else { return Listing() }
 
         // Ignore rules in effect inside each folder, keyed by project-relative path.
         // The enumerator visits a folder before its contents, so a parent's entry
@@ -200,9 +233,9 @@ nonisolated enum ProjectFileIndex {
             .adding(GitIgnoreFile(base: "", url: root.appending(path: ".gitignore")))
         var rulesByFolder: [String: GitIgnoreStack] = ["": rootRules]
 
-        var items: [QuickOpenItem] = []
+        var listing = Listing()
         for case let url as URL in enumerator {
-            if Task.isCancelled { return [] }
+            if Task.isCancelled { return Listing() }
             // Folder URLs from the enumerator end in "/"; rules and keys expect none.
             let path = url.path(percentEncoded: false).trimmingTrailingSlash
             guard path.hasPrefix(rootPath + "/") else { continue }
@@ -211,7 +244,7 @@ nonisolated enum ProjectFileIndex {
             let parent = relative.lastIndex(of: "/").map { String(relative[..<$0]) } ?? ""
             let rules = rulesByFolder[parent] ?? rootRules
 
-            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isRegularFileKey])
             if values?.isSymbolicLink == true {
                 guard case .file(let target) = LinkState.read(url).state,
                       target.resolvingSymlinksInPath().path(percentEncoded: false).hasPrefix(realRootPath + "/")
@@ -228,14 +261,20 @@ nonisolated enum ProjectFileIndex {
                 }
                 continue
             }
+            // A FIFO, a socket or a device is no file to list: reading one can block for good.
+            if values?.isSymbolicLink != true, values?.isRegularFile != true { continue }
             if name == ".DS_Store" || rules.isIgnored(relative, isDirectory: false) { continue }
 
+            // A file past the cap: the project has more than the index takes.
+            guard listing.items.count < maxFiles else {
+                listing.isLimited = true
+                break
+            }
             // Same form as the explorer tree's URLs, so tabs aren't opened twice.
             let normalized = URL(filePath: path, directoryHint: .notDirectory)
-            items.append(QuickOpenItem(url: normalized, path: relative))
-            if items.count >= maxFiles { break }
+            listing.items.append(QuickOpenItem(url: normalized, path: relative))
         }
-        items.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
-        return items
+        listing.items.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+        return listing
     }
 }

@@ -133,6 +133,13 @@ struct Acknowledgement: Identifiable {
             files: ["ghostty-LICENSE"]
         ),
         Acknowledgement(
+            name: "Mermaid",
+            license: "MIT License",
+            holder: "Knut Sveidqvist and others",
+            website: URL(string: "https://mermaid.js.org")!,
+            files: ["mermaid-LICENSE", "mermaid-THIRD-PARTY-NOTICES"]
+        ),
+        Acknowledgement(
             name: "Icon fonts",
             license: "SIL Open Font License 1.1",
             holder: "Iosevka, JetBrains Mono, Geist Mono, Monaspace Xenon, Kode Mono",

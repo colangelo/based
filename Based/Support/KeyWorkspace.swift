@@ -53,7 +53,7 @@ final class KeyWorkspace: ObservableObject {
                let workspace = self?.current, event.window === workspace.window,
                workspace.terminal?.isFocused == true,
                event.window?.attachedSheet == nil, NSApp.modalWindow == nil {
-                workspace.closeTerminal()
+                workspace.requestCloseTerminal()
                 return nil
             }
             // A keybind without ⌘ goes to the shell when the terminal has the keyboard, here too (#87).
@@ -93,6 +93,8 @@ final class KeyWorkspace: ObservableObject {
                 workspace.togglePreview()
             case _ where runs(.findInProject):
                 workspace.showSearch()
+            case _ where runs(.replaceInProject):
+                workspace.showReplace()
             case _ where runs(.explorer):
                 workspace.focusExplorer()
             case _ where keybinds.isKeybind(pressed, of: FixedKeyCommand.saveAs):
