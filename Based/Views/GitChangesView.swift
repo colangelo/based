@@ -181,6 +181,7 @@ struct GitChangesView: View {
                 .disabled(!git.canCommit)
                 .help(
                     snapshot.conflictCount > 0 ? "Settle the conflicts and stage those files first"
+                        : snapshot.pending?.kind == .rebase ? "Continue the rebase: it commits this step with its own message"
                         : commitsAll ? "Stage every change and commit (⌘↩)" : "Commit the staged changes (⌘↩)"
                 )
                 // The other thing to do with the changes: put them aside.

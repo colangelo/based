@@ -628,6 +628,26 @@ nonisolated enum GitRunner {
         return .nothingChanged
     }
 
+    // MARK: Stopped for conflicts
+
+    /// The words for a merge, pull or Continue that git stopped for conflicts. That is no failure: the repository is
+    /// paused as meant, and the banner over the changes has the ways on. nil when the run failed for another reason,
+    /// such as local changes the merge would overwrite or a hook that refused, which leave no conflicted file.
+    static func conflictStop(_ op: GitOperation, after: GitStatus.Snapshot?, output: String) -> (title: String, text: String)? {
+        guard let after, let pending = after.pending, after.conflictCount > 0 else { return nil }
+        let title: String
+        switch op {
+        case .merge(let name): title = "Merging “\(name)” stopped for conflicts."
+        case .pull: title = "Pulling stopped for conflicts."
+        case .continuePending: title = "The \(pending.kind.command) stopped for conflicts."
+        default: return nil
+        }
+        let count = after.conflictCount
+        let files = count == 1 ? "1 file has conflicts. Fix it and stage it" : "\(count.formatted()) files have conflicts. Fix them and stage them"
+        let text = "\(files), then Continue, or Abort the \(pending.kind.command) to go back."
+        return (title, output.isEmpty ? text : text + "\n\n" + output)
+    }
+
     // MARK: Leaving a detached HEAD (D1)
 
     /// A detached HEAD that is no rebase's: switching away from it can orphan commits.

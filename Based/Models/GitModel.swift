@@ -204,8 +204,10 @@ final class GitModel {
     private(set) var isFetchingQuietly = false
     private nonisolated static let quietFetchTimeout: TimeInterval = 60
 
-    /// Nothing the panel asked git for is still running.
-    var isIdle: Bool { running == nil }
+    /// Nothing the panel asked git for is still running, and no check or sheet
+    /// before an operation is open: what that sheet goes on to must find the panel
+    /// free, not be refused as busy because something began meanwhile (#100).
+    var isIdle: Bool { running == nil && !isConfirming }
 
     /// Says that what was just asked for can't start yet.
     func reportBusy() {
@@ -216,9 +218,9 @@ final class GitModel {
     }
 
     /// `allowed`, after saying so when it is false because another operation runs
-    /// (#100): any other reason, such as nothing to commit, stays silent.
+    /// or a sheet waits (#100): any other reason, such as nothing to commit, stays silent.
     private func startable(_ allowed: Bool) -> Bool {
-        if !allowed, activity != nil { reportBusy() }
+        if !allowed, !isIdle { reportBusy() }
         return allowed
     }
 
@@ -435,7 +437,7 @@ final class GitModel {
 
     /// Whether a merge or rebase can go on: its conflicts are settled and staged.
     var canContinuePending: Bool {
-        guard let snapshot, activity == nil, snapshot.pending != nil else { return false }
+        guard let snapshot, isIdle, snapshot.pending != nil else { return false }
         return snapshot.conflictCount == 0
     }
 
@@ -455,7 +457,7 @@ final class GitModel {
     // MARK: Stashes
 
     var canStash: Bool {
-        guard let snapshot, activity == nil, snapshot.branch.hasCommits else { return false }
+        guard let snapshot, isIdle, snapshot.branch.hasCommits else { return false }
         return !snapshot.staged.isEmpty || !snapshot.unstaged.isEmpty
     }
 
@@ -489,9 +491,11 @@ final class GitModel {
     }
 
     /// Not while a file is in conflict: committing everything would stage it as
-    /// it is, markers and all, and git would take the conflict as settled.
+    /// it is, markers and all, and git would take the conflict as settled. Nor in
+    /// a paused rebase: Continue commits the step with its own message and author,
+    /// where a commit here would take the field's message instead (#100).
     var canCommit: Bool {
-        guard let snapshot, activity == nil, snapshot.conflictCount == 0 else { return false }
+        guard let snapshot, isIdle, snapshot.conflictCount == 0, snapshot.pending?.kind != .rebase else { return false }
         let hasChanges = !snapshot.staged.isEmpty || !snapshot.unstaged.isEmpty || snapshot.stagedElsewhere > 0
         return hasChanges && !commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -513,7 +517,7 @@ final class GitModel {
 
     /// One question at a time: the pushed-commit check and its sheet (D12), and the leaving-commits one (D1).
     @ObservationIgnored private let confirmGate = GitConfirmGate()
-    /// A check or its sheet is open: Switch Branch… waits.
+    /// A check or its sheet is open: Switch Branch… and every other operation wait (`isIdle`).
     private(set) var isConfirming = false
 
     func beginConfirm() -> Bool {
@@ -544,30 +548,35 @@ final class GitModel {
     }
 
     var canAmend: Bool {
-        guard let snapshot, activity == nil, snapshot.pending == nil, showsHead else { return false }
+        guard let snapshot, isIdle, snapshot.pending == nil, showsHead else { return false }
         return !snapshot.staged.isEmpty || !commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Adds what is staged to the last commit, and gives it the message in the
-    /// field if there is one.
-    func amend() {
-        guard startable(canAmend), let shown = lastCommits.first.flatMap({ CommitID($0.hash) }) else { return }
+    /// field if there is one. `checked` is the commit the pushed check read, which
+    /// is the one amended: the history may have moved on to a newer HEAD while its
+    /// sheet was up, and that one was never checked (#100).
+    func amend(checked: GitCommit? = nil) {
+        guard startable(canAmend), let commit = checked ?? lastCommits.first, let shown = CommitID(commit.hash) else { return }
         let message = commitMessage.trimmingCharacters(in: .whitespacesAndNewlines)
-        perform(.amend(message: message.isEmpty ? nil : message, expecting: shown), as: .committing, failure: "Couldn’t amend the commit.") { [weak self] in
+        perform(
+            .amend(message: message.isEmpty ? nil : message, expecting: shown), as: .committing,
+            failure: "Couldn’t amend the commit.", shown: commit
+        ) { [weak self] in
             if self?.commitMessage.trimmingCharacters(in: .whitespacesAndNewlines) == message { self?.commitMessage = "" }
         }
     }
 
     /// The first commit of a repository has nothing before it to go back to.
     var canUndoCommit: Bool {
-        activity == nil && snapshot?.pending == nil && lastCommits.count >= 2 && showsHead
+        isIdle && snapshot?.pending == nil && lastCommits.count >= 2 && showsHead
     }
 
     /// Takes the last commit back: its changes are staged again, and its message
-    /// is in the field unless another has been begun.
-    func undoLastCommit() {
-        guard startable(canUndoCommit), let commit = lastCommits.first, let shown = CommitID(commit.hash) else { return }
-        perform(.undoLastCommit(expecting: shown), as: .committing, failure: "Couldn’t undo the commit.") { [weak self] in
+    /// is in the field unless another has been begun. `checked` as for `amend`.
+    func undoLastCommit(checked: GitCommit? = nil) {
+        guard startable(canUndoCommit), let commit = checked ?? lastCommits.first, let shown = CommitID(commit.hash) else { return }
+        perform(.undoLastCommit(expecting: shown), as: .committing, failure: "Couldn’t undo the commit.", shown: commit) { [weak self] in
             guard let self, self.commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             self.commitMessage = commit.body.isEmpty ? commit.subject : commit.subject + "\n\n" + commit.body
         }
@@ -575,7 +584,7 @@ final class GitModel {
 
     // MARK: Push
 
-    var canPush: Bool { activity == nil && snapshot?.branch.canPush == true }
+    var canPush: Bool { isIdle && snapshot?.branch.canPush == true }
 
     func push() {
         guard startable(canPush), let branch = snapshot?.branch, let name = branch.name else { return }
@@ -589,7 +598,7 @@ final class GitModel {
 
     // MARK: Fetch and pull
 
-    var canFetch: Bool { activity == nil && snapshot?.branch.canFetch == true }
+    var canFetch: Bool { isIdle && snapshot?.branch.canFetch == true }
 
     /// Asks the remote what's new, which is what tells how far behind the branch is.
     func fetch() {
@@ -597,7 +606,7 @@ final class GitModel {
         perform(.fetch(remote: branch.upstream == nil ? branch.remote : nil), as: .fetching, failure: "Couldn’t fetch.")
     }
 
-    var canPull: Bool { activity == nil && snapshot?.branch.canPull == true }
+    var canPull: Bool { isIdle && snapshot?.branch.canPull == true }
 
     func pull() {
         guard startable(canPull), let name = snapshot?.branch.name else { return }
@@ -611,11 +620,20 @@ final class GitModel {
         let title: String
         let text: String
         let head: CommitID
+        /// The local branches when the sheet was asked for.
+        let branchNames: Set<String>
         /// Makes a branch at HEAD, then switches.
         let createBranch: (String) -> Void
         let switchAnyway: () -> Void
         /// Cancel or Escape.
         let dismiss: () -> Void
+
+        /// Why `name` can't be the new branch's, or nil. git refuses a name a branch has, and the switch would then
+        /// have to be asked for again (#100).
+        func nameProblem(_ name: String) -> String? {
+            let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return branchNames.contains(name) ? "A branch named “\(name)” already exists." : nil
+        }
     }
 
     @ObservationIgnored var onLeavingCommits: ((LeavingCommits) -> Void)?
@@ -660,7 +678,7 @@ final class GitModel {
             } else if let present = self.onLeavingCommits {
                 let words = GitRunner.leaveWords(check, head: head, target: target)
                 present(LeavingCommits(
-                    title: words.title, text: words.text, head: head,
+                    title: words.title, text: words.text, head: head, branchNames: Set(self.snapshot?.localBranches ?? []),
                     createBranch: { [weak self] name in
                         self?.endConfirm()
                         self?.perform(.branchAt(name, head), as: .switching, failure: "Couldn’t create the branch “\(name)”.") {
@@ -705,21 +723,22 @@ final class GitModel {
     }
 
     /// Runs `operation` off the main actor and then reads the status again, so the
-    /// panel shows the result as soon as it's no longer busy.
+    /// panel shows the result as soon as it's no longer busy. `shown` is the commit
+    /// the panel showed as the last one, named if HEAD turns out to have moved.
     private func perform(
         _ operation: GitOperation, as activity: Activity, failure title: String, reportsFailure: Bool = true,
-        onSuccess: (() -> Void)? = nil
+        shown: GitCommit? = nil, onSuccess: (() -> Void)? = nil
     ) {
-        guard self.activity == nil else {
-            // Not dropped without a word: this was asked for, perhaps in a sheet
-            // that was up while something else began.
+        guard isIdle else {
+            // Not dropped without a word: this was asked for, perhaps from the
+            // menu bar while a sheet was up or something else ran.
             if reportsFailure { reportBusy() }
             return
         }
         let root = rootURL
         let cancellation = GitCancellation()
         running = Running(activity: activity, startedAt: Date(), phase: .running, cancellation: cancellation)
-        let shown = lastCommits.first
+        let shown = shown ?? lastCommits.first
         // Fetch, Pull and Push don't wait for the periodic fetch: it is stopped, the same way (D14).
         let quiet = activity == .fetching || activity == .pulling || activity == .pushing ? quietFetchTask : nil
         if quiet != nil { quietFetchCancellation?.cancel() }
@@ -747,7 +766,13 @@ final class GitModel {
                 onSuccess?()
             case .failed(let output):
                 // Called off, it didn't fail: there's nothing to tell.
-                if reportsFailure, !cancellation.isCancelled { self.onFailure?(Failure(title: title, details: output)) }
+                guard reportsFailure, !cancellation.isCancelled else { break }
+                // Stopped for conflicts is where a merge is meant to pause, not a failure (#100).
+                if let stop = GitRunner.conflictStop(operation, after: snapshot, output: output) {
+                    self.onFailure?(Failure(title: stop.title, details: stop.text))
+                } else {
+                    self.onFailure?(Failure(title: title, details: output))
+                }
             case .headMoved(let expected, let found):
                 let subject = shown?.hash == expected.hash ? shown?.subject : nil
                 let words = GitRunner.headMovedWords(shown: subject, expected: expected, found: found, action: operation.headMovedAction)

@@ -111,9 +111,9 @@ final class WorkspaceModel {
     private(set) var isMovePickerVisible = false
     let movePicker: MovePickerModel
     @ObservationIgnored private weak var responderBeforeMovePicker: NSResponder?
-    /// The item the Move… command acts on, fixed when the palette opens: the palette takes the keyboard from
-    /// the tree, so asking later would not know which of the tree or the tab it came from.
-    @ObservationIgnored private var paletteFileTarget: URL?
+    /// The item the File menu's file commands act on, fixed when the palette opens: the palette takes the keyboard
+    /// from the tree, so asking later would not know which of the tree or the tab it came from.
+    @ObservationIgnored private var paletteFileTarget = FileTarget(item: nil)
     @ObservationIgnored private var isRunningFromPalette = false
     /// The file or folder dragged from this tree while the drag lasts, and the folder it is over (for the
     /// highlight). Only a drag that started here is accepted as a move.
@@ -811,19 +811,29 @@ final class WorkspaceModel {
         let alert = NSAlert()
         alert.messageText = "Name a branch for \(leaving.head.short)"
         alert.informativeText = ""
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        // The field, and under it why the name can't be used: git refuses a branch there is, and the switch would
+        // then have to be asked for again (#100).
+        let field = NSTextField(frame: NSRect(x: 0, y: 20, width: 260, height: 24))
         field.placeholderString = "Branch name"
-        alert.accessoryView = field
+        let note = NSTextField(labelWithString: "")
+        note.frame = NSRect(x: 0, y: 0, width: 260, height: 16)
+        note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        note.textColor = .secondaryLabelColor
+        note.lineBreakMode = .byTruncatingMiddle
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 44))
+        accessory.addSubview(field)
+        accessory.addSubview(note)
+        alert.accessoryView = accessory
         let create = alert.addButton(withTitle: "Create and Switch")
         create.isEnabled = false
         alert.addButton(withTitle: "Cancel")
-        let watcher = BranchNameWatcher(button: create)
+        let watcher = BranchNameWatcher(button: create, note: note, problem: leaving.nameProblem)
         field.delegate = watcher
         alert.window.initialFirstResponder = field
         let respond: (NSApplication.ModalResponse) -> Void = { response in
             _ = watcher
             let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            if response == .alertFirstButtonReturn, !name.isEmpty { leaving.createBranch(name) } else { leaving.dismiss() }
+            if response == .alertFirstButtonReturn, !name.isEmpty, leaving.nameProblem(name) == nil { leaving.createBranch(name) } else { leaving.dismiss() }
         }
         if let window {
             alert.beginSheetModal(for: window, completionHandler: respond)
@@ -967,15 +977,18 @@ final class WorkspaceModel {
     /// Amend Last Commit and Undo Last Commit, from the Changes panel. Changing a
     /// commit that has been pushed is asked about first.
     func amendLastCommit() {
-        rewritingLastCommit(named: "Amend") { [weak self] in self?.git.amend() }
+        rewritingLastCommit(named: "Amend") { [weak self] commit in self?.git.amend(checked: commit) }
     }
 
     func undoLastCommit() {
-        rewritingLastCommit(named: "Undo") { [weak self] in self?.git.undoLastCommit() }
+        rewritingLastCommit(named: "Undo") { [weak self] commit in self?.git.undoLastCommit(checked: commit) }
     }
 
-    private func rewritingLastCommit(named name: String, _ proceed: @escaping () -> Void) {
+    /// `act` gets the commit that was checked, which is the one changed: a newer HEAD the history shows by the time
+    /// the sheet is answered was never checked, and git refuses it as a HEAD that moved (#100).
+    private func rewritingLastCommit(named name: String, _ act: @escaping (GitCommit) -> Void) {
         guard let last = git.lastCommits.first, let shown = CommitID(last.hash) else { return }
+        let proceed = { act(last) }
         guard git.beginConfirm() else {
             git.reportBusy()
             return
@@ -1331,13 +1344,15 @@ final class WorkspaceModel {
 
     // MARK: Move…, and the tree's other file actions in the File menu
 
-    /// What the File menu's Rename…, Duplicate, Move… and Move to Trash act on: the tree's selected item when
-    /// the tree has the keyboard, else the active tab's file; nil when it is not inside the project.
-    var fileTarget: URL? {
-        let url = isCommandPaletteVisible || isRunningFromPalette ? paletteFileTarget : (isTreeFocused ? selection : activeTab)
-        guard !isScratch, let url, contains(url) else { return nil }
-        return url
+    /// What the File menu's file commands act on: the tree's selected item when the tree has the keyboard, else the
+    /// active tab's file, as it was when the palette opened while the palette runs one.
+    var currentFileTarget: FileTarget {
+        if isCommandPaletteVisible || isRunningFromPalette { return paletteFileTarget }
+        return .current(treeHasKeyboard: isTreeFocused, selection: selection, activeTab: activeTab)
     }
+
+    /// What Rename…, Duplicate, Move… and Move to Trash act on; nil when it is not inside the project.
+    var fileTarget: URL? { currentFileTarget.projectItem(root: rootURL, isScratch: isScratch) }
 
     /// Rename… from the File menu or the palette: the name field in the item's row, revealed first.
     func renameFileTarget() {
@@ -1383,7 +1398,7 @@ final class WorkspaceModel {
         }
         hideQuickOpen()
         hideMovePicker()
-        paletteFileTarget = fileTarget
+        paletteFileTarget = currentFileTarget
         responderBeforePalette = window?.firstResponder
         commandPalette.prepare()
         withAnimation(.snappy(duration: 0.18)) { isCommandPaletteVisible = true }
@@ -1464,8 +1479,7 @@ final class WorkspaceModel {
     /// Whether `url` is inside the project folder, where the tree can show it. A
     /// tab can be outside it after Save As.
     func contains(_ url: URL) -> Bool {
-        url.isFileURL && url.standardizedFileURL.pathComponents.dropLast()
-            .starts(with: rootURL.standardizedFileURL.pathComponents)
+        FileTarget.isInside(url, root: rootURL)
     }
 
     /// Reveal in Explorer, from a tab's menu: `reveal`, after bringing the tree
@@ -2799,13 +2813,22 @@ extension NSButton {
     }
 }
 
-/// Keeps the Create and Switch button off while the name field is empty.
+/// Keeps the Create and Switch button off while the name field is empty or names a branch there is, and says why
+/// under the field.
 private final class BranchNameWatcher: NSObject, NSTextFieldDelegate {
     let button: NSButton
-    init(button: NSButton) { self.button = button }
+    let note: NSTextField
+    let problem: (String) -> String?
+    init(button: NSButton, note: NSTextField, problem: @escaping (String) -> String?) {
+        self.button = button
+        self.note = note
+        self.problem = problem
+    }
 
     func controlTextDidChange(_ notification: Notification) {
         guard let field = notification.object as? NSTextField else { return }
-        button.isEnabled = !field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let problem = problem(field.stringValue)
+        button.isEnabled = !field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && problem == nil
+        note.stringValue = problem ?? ""
     }
 }

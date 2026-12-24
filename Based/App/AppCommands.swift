@@ -258,11 +258,12 @@ struct AppCommands: Commands {
                 set: { settings.showsChangesSideBySide = $0 }
             ))
 
+            // As in the tree row's menu, on its selected file when the tree has the keyboard (#120).
             Button("Show File History") {
-                if let url = workspace?.activeBuffer?.url { workspace?.showFileHistory(url) }
+                if let url = workspace?.currentFileTarget.historyItem { workspace?.showFileHistory(url) }
             }
             .keybindShortcut(for: .fileHistory, keybinds)
-            .disabled(workspace?.git.isRepository != true || workspace?.activeBuffer?.isUntitled != false)
+            .disabled(workspace?.git.isRepository != true || !canTarget { $0.historyItem != nil })
 
             Toggle("Line Blame", isOn: Binding(
                 get: { settings.showsLineBlame },
@@ -353,16 +354,19 @@ struct AppCommands: Commands {
             .keybindShortcut(for: .revealInExplorer, keybinds)
             .disabled(workspace.map { w in w.activeTab.map { w.contains($0) } ?? false } != true)
 
-            // The tab's context menu, for the keyboard (#15).
-            let hasFile = workspace?.activeTab.map { !$0.isUntitled } == true
-            Button("Show in Finder") { if let url = workspace?.activeTab { Finder.reveal(url) } }
+            // The tab's context menu and the tree row's, for the keyboard (#15, #120): on the tree's selected item
+            // when the tree has the keyboard, else on the active tab's file.
+            let hasFile = canTarget { $0.diskItem != nil }
+            Button("Show in Finder") { if let url = workspace?.currentFileTarget.diskItem { Finder.reveal(url) } }
                 .disabled(!hasFile)
-            Button("Copy Path") { if let url = workspace?.activeTab { Finder.copyPath(url) } }
+            Button("Copy Path") { if let url = workspace?.currentFileTarget.diskItem { Finder.copyPath(url) } }
                 .disabled(!hasFile)
             Button("Copy Relative Path") {
-                if let workspace, let url = workspace.activeTab { Finder.copyPath(workspace.relativePath(of: url)) }
+                if let workspace, let url = workspace.currentFileTarget.relativeItem(root: workspace.rootURL) {
+                    Finder.copyPath(workspace.relativePath(of: url))
+                }
             }
-            .disabled(workspace.map { w in w.activeTab.map { !$0.isUntitled && w.contains($0) } ?? false } != true)
+            .disabled(!canTarget { target in workspace.map { target.relativeItem(root: $0.rootURL) != nil } == true })
         }
 
         CommandGroup(after: .sidebar) {
@@ -483,6 +487,14 @@ struct AppCommands: Commands {
     }
 
     /// A menu item that sends `action` to the focused editor through the responder chain.
+    /// Whether a file command has something to act on. Which of the tree's selection and the active tab it takes
+    /// depends on whether the tree has the keyboard, which the menu does not observe, so it is enabled when either
+    /// would do: the palette lists only enabled commands, and it must still list them from the tree.
+    private func canTarget(_ acts: (FileTarget) -> Bool) -> Bool {
+        guard let workspace else { return false }
+        return FileTarget.candidates(selection: workspace.selection, activeTab: workspace.activeTab).contains(where: acts)
+    }
+
     private func editorAction(_ title: String, _ action: Selector, _ command: ConfigKeyCommand) -> some View {
         Button(title) { NSApp.sendAction(action, to: nil, from: nil) }
             .keybindShortcut(for: command, keybinds)

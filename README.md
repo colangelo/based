@@ -17,7 +17,7 @@ Needs macOS 26 or later.
 - **Projects.** Open a folder to get a window with a file tree. Files and folders
   your `.gitignore` excludes are dimmed (for a folder inside a bigger repository, the repository's rules
   above it count too), and the tree updates as files change on disk.
-  Create, rename, duplicate, move (drag a row onto a folder) and trash files right in the tree, and filter it as you type. Rename…, Duplicate, Move… and Move to Trash are also in the File menu and the command palette, for the selected item or the open file.
+  Create, rename, duplicate, move (drag a row onto a folder) and trash files right in the tree, and filter it as you type. Rename…, Duplicate, Move…, Move to Trash, Show in Finder, Copy Path, Copy Relative Path and Show File History are also in the menu bar and the command palette, for the tree's selected item when the tree has the keyboard, else the open file.
   In the tree, ↑ / ↓ (or ⌃P / ⌃N) select, → / ← (or ⌃F / ⌃B) expand and collapse a folder, and ⌘O or ⌘↓ opens.
   Turn on Settings › General › Show files in a preview tab and each file opens as you reach it, in one tab with
   its name in italics. The next file takes that tab over, unless you click or edit the one in it.
