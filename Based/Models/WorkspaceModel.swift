@@ -23,8 +23,8 @@ final class WorkspaceModel {
 
     let kind: Kind
     let rootURL: URL
-    /// This window's Markdown preview theme, font, size and width (View › Reading, the preview's Aa menu; #124).
-    let reading = ReadingStyle()
+    /// This window's Markdown preview theme, font, size and width (the preview's Aa menu; #124).
+    let reading: ReadingStyle
     let root: FileNode
     var readerFile: URL? {
         if case .reader(let file) = kind { file } else { nil }
@@ -230,9 +230,12 @@ final class WorkspaceModel {
 
     /// `restoresSession: false` for a project window that takes tabs from somewhere else (a scratch window
     /// that was saved into this folder).
-    init(rootURL: URL, kind: Kind = .project, restoresSession: Bool = true) {
+    /// `reading`: the window's reading choices to start from, by default those for a new window (View › Reading).
+    init(rootURL: URL, kind: Kind = .project, restoresSession: Bool = true,
+         reading: ReadingChoices = EditorSettings.shared.readingDefaults) {
         self.rootURL = rootURL
         self.kind = kind
+        self.reading = ReadingStyle(reading)
         if kind != .project { isSidebarVisible = false }
         // A scratch root does not exist: no scope to take, no folder to read or watch.
         self.isAccessingScope = kind == .scratch ? false : rootURL.startAccessingSecurityScopedResource()
@@ -323,6 +326,8 @@ final class WorkspaceModel {
         /// ↑ / ↓ or typing a name in the list, ⌃N / ⌃P, or ↑ / ↓ in the Filter field.
         case keyboard
         case click
+        /// A click with ⌥ and no other modifier, which opens a file in a new pane once the button comes up.
+        case optionClick
         /// Not the list itself: another tab was selected, or a file revealed.
         case elsewhere
     }
@@ -339,7 +344,8 @@ final class WorkspaceModel {
             return
         }
         switch treeSelection.select(
-            url, withKeyboard: source == .keyboard, previewsFiles: EditorSettings.shared.previewsFilesWithArrowKeys
+            url, withKeyboard: source == .keyboard, previewsFiles: EditorSettings.shared.previewsFilesWithArrowKeys,
+            opensInNewPane: source == .optionClick
         ) {
         case .toggleFolder:
             if let node = node(for: url) { toggleExpansion(of: node) }
@@ -1996,12 +2002,11 @@ final class WorkspaceModel {
         guard layout.isSplit, layout.contains(closing) else { return }
         let moved = paneTabs[closing] ?? PaneTabs()
         let wasFocused = closing == focusedPane
-        // At once, not animated: animated, the closing pane stayed on screen and the other kept its old size
-        // until the window was resized (ac, 0.19.2 and again 0.19.3, ⌘D then ⌘W). The rest of the window had
-        // been redrawn, so only the animation stood still; why it never ran isn't known (#83). Opening a pane
-        // is still animated.
-        do {
-            guard let heir = layout.remove(closing) else { return }
+        var next = layout
+        guard let heir = next.remove(closing) else { return }
+        // At once, not animated, even from a caller's animation (`changePanes`, #83).
+        changePanes(to: next) {
+            layout = next
             var tabs = paneTabs
             tabs[closing] = nil
             let kept = tabs[heir] ?? PaneTabs()
@@ -2033,8 +2038,10 @@ final class WorkspaceModel {
     func closeOtherPanes(than pane: PaneLayout.PaneID? = nil) {
         let kept = pane ?? focusedPane
         guard layout.isSplit, layout.contains(kept) else { return }
+        var next = layout
+        for other in layout.panes where other != kept { next.remove(other) }
         // At once, as Close Pane.
-        do {
+        changePanes(to: next) {
             var tabs = paneTabs
             let own = tabs[kept] ?? PaneTabs()
             var joined = own.tabs
@@ -2049,8 +2056,8 @@ final class WorkspaceModel {
                     }
                 }
                 tabs[other] = nil
-                layout.remove(other)
             }
+            layout = next
             // The pane goes on showing what it showed.
             tabs[kept] = PaneTabs(tabs: joined, active: own.active, passing: own.passing)
             paneTabs = tabs
@@ -2059,6 +2066,19 @@ final class WorkspaceModel {
         tabDropPane = nil
         noteActiveTab()
         focusPaneContent()
+    }
+
+    /// Makes a change of the panes that ends in the layout `next`, in the transaction `PaneLayout.animatesChange`
+    /// picks for it, whatever animation the caller runs it in. A pane that goes, goes at once: animated, the
+    /// closing pane stayed on screen and the other kept its old size until the window was resized (ac, 0.19.2 and
+    /// 0.19.3, ⌘D then ⌘W). The rest of the window had been redrawn, so only the animation stood still. 0.20.0
+    /// stopped animating Close Pane itself, but the tab's close button and a middle click close a tab inside an
+    /// animation of their own, which then went on to close its pane (#83).
+    private func changePanes(to next: PaneLayout, _ change: () -> Void) {
+        guard !layout.animatesChange(to: next) else { return change() }
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction, change)
     }
 
     /// Moves a tab from one pane to the end of another's bar (dragging it there)
@@ -2419,6 +2439,8 @@ final class WorkspaceModel {
         }
         buffers[source] = nil
         buffers[destination] = makeBuffer(for: destination)
+        // The tab is on the new file now: a `based --wait` on it ends when that tab closes (#136).
+        CLIBridge.shared.tabMoved(source, to: destination)
         let holders = panes(holding: source)
         if holders.isEmpty {
             paneTabs[focusedPane, default: PaneTabs()].insert(destination)
@@ -2490,6 +2512,8 @@ final class WorkspaceModel {
             buffers[url] = nil
             buffers[target] = buffer
             buffer.move(to: target)
+            // A `based --wait` on it ends when the tab closes under its new name (#136).
+            CLIBridge.shared.tabMoved(url, to: target)
         }
         // In one go: a pane whose tabs still had the old name would lose its editors.
         var tabs = paneTabs
@@ -2665,6 +2689,10 @@ final class WorkspaceModel {
     @ObservationIgnored private var firstPendingEdit: ContinuousClock.Instant?
     /// Don't Save was chosen when the window closed or Based quit: the copies go with the edits.
     @ObservationIgnored private var discardsUnsavedEdits = false
+
+    /// Don't Save holds for the quit or close it was given in. A quit cancelled in another window leaves it set, and
+    /// the next quit, which asks nothing when every edit is kept, would delete this window's copies (#137).
+    func forgetDontSave() { discardsUnsavedEdits = false }
     /// Every unsaved tab had its copy as it is when quitting last looked (`syncBackups(wait: true)`).
     @ObservationIgnored private(set) var keepsAllUnsavedEdits = false
     @ObservationIgnored private var isRestoringBackups = false
@@ -2887,7 +2915,8 @@ final class WorkspaceModel {
     /// Saves every edited file. Untitled ones are left for their own Save, since each
     /// needs a name.
     func saveAll() {
-        for buffer in buffers.values where buffer.isDirty && !buffer.isUntitled {
+        // `needsSaving`: also a tab whose file was deleted on disk, which ⌘S and closing treat as unsaved (#94).
+        for buffer in buffers.values where buffer.needsSaving && !buffer.isUntitled {
             save(buffer)
         }
     }

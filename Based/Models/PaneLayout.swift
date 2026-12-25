@@ -107,6 +107,14 @@ struct PaneLayout: Equatable, Codable {
         root = root.updating(split: top.id) { $0.balanced(along: last.axis) }
     }
 
+    /// Whether going from this layout to `next` may be animated: only a change that keeps every pane, such as a
+    /// new pane or a moved divider. A pane that goes, goes at once, and what was beside it takes its room in the
+    /// same frame: animated, the closing pane stood still on screen and the other kept its old size until the
+    /// window was resized (#83).
+    func animatesChange(to next: PaneLayout) -> Bool {
+        Set(next.panes).isSuperset(of: panes)
+    }
+
     // MARK: Checking
 
     /// Whether the layout holds together: read from a saved session, it's used

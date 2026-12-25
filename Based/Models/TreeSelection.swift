@@ -18,10 +18,13 @@ struct TreeSelection {
     private(set) var passedRow: URL?
 
     /// The tree's selection moved to `url`. The keys only select (#21), unless `previewsFiles` (a setting): then a
-    /// file they reach shows in the preview tab.
-    mutating func select(_ url: URL, withKeyboard: Bool, previewsFiles: Bool) -> Action? {
+    /// file they reach shows in the preview tab. A click with ⌥ (`opensInNewPane`) only selects a file too: the file
+    /// opens in a new pane when the button comes up, and the focused pane goes on showing what it showed. The list
+    /// selects the row on the press, before that, and opening it then put it in the focused pane as well (#89).
+    mutating func select(_ url: URL, withKeyboard: Bool, previewsFiles: Bool, opensInNewPane: Bool = false) -> Action? {
         guard withKeyboard else {
             passedRow = nil
+            if opensInNewPane, !url.hasDirectoryPath { return nil }
             return Self.clickAction(for: url)
         }
         passedRow = url

@@ -160,7 +160,14 @@ struct FileTreeView: View {
             get: { workspace.selection },
             set: { url in
                 guard url != workspace.selection else { return }
-                listSelectionSource = EditorFocus.isKeyboardEvent ? .keyboard : .click
+                listSelectionSource = if EditorFocus.isKeyboardEvent {
+                    .keyboard
+                } else if let event = NSApp.currentEvent, FileTreeDragSource.opensInNewPane(event.modifierFlags) {
+                    // The press of a ⌥-click: the file opens in a new pane once the button comes up (#89).
+                    .optionClick
+                } else {
+                    .click
+                }
                 workspace.selection = url
             }
         )
@@ -669,6 +676,11 @@ private struct FileTreeDragSource: NSViewRepresentable {
     /// A file or folder was clicked with no modifier.
     let onClick: (URL) -> Void
 
+    /// Whether a click with these modifiers opens a file in a new pane: ⌥ and no other.
+    static func opensInNewPane(_ modifiers: NSEvent.ModifierFlags) -> Bool {
+        modifiers.intersection([.option, .command, .shift, .control]) == .option
+    }
+
     func makeNSView(context: Context) -> SourceView { SourceView() }
 
     func updateNSView(_ view: SourceView, context: Context) {
@@ -733,10 +745,10 @@ private struct FileTreeDragSource: NSViewRepresentable {
                 return nil
             case .leftMouseUp:
                 // A click on a file with ⌥ and no other modifier: the file opens in a
-                // new pane. Before the list gets the click, which then selects the
-                // row and opens the file where it now is already.
+                // new pane. The list selects the row on the press, which only
+                // selects it then (`SelectionSource.optionClick`, #89).
                 let modifiers = press?.event.modifierFlags.intersection([.option, .command, .shift, .control])
-                if let press, modifiers == .option, !press.url.hasDirectoryPath {
+                if let press, let modifiers, FileTreeDragSource.opensInNewPane(modifiers), !press.url.hasDirectoryPath {
                     onOptionClick(press.url)
                 }
                 if let press, modifiers == [] { onClick(press.url) }

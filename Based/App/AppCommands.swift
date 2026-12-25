@@ -242,6 +242,14 @@ struct AppCommands: Commands {
             // The preview's shield, from the keyboard and the command palette (#15).
             previewPermissionCommands
 
+            // The preview's Aa menu, from the keyboard and the command palette: this window's reading choices (#124).
+            Menu("Reading in This Window") {
+                if let workspace {
+                    ReadingMenuContent(choices: Bindable(workspace.reading).choices)
+                }
+            }
+            .disabled(workspace == nil)
+
             // In the focused pane: another pane with the file open may be showing them.
             let showsChanges = workspace.flatMap { workspace in
                 workspace.activeBuffer.map { workspace.showsChanges($0, in: workspace.focusedPane) }
@@ -402,15 +410,15 @@ struct AppCommands: Commands {
                     .keybindShortcut(for: .nextAppearance, keybinds)
             }
 
-            // This window's Markdown preview theme, font, size and width, and the defaults for new windows (#124).
+            // The Markdown preview's theme, font, size and width a new window starts with (#124, ac 2026-12-19: View ›
+            // Reading sets the default for new windows; the preview's Aa menu changes the window it is in).
             Menu("Reading") {
-                if let workspace {
-                    ReadingMenuContent(style: workspace.reading)
-                    Divider()
-                    Button("Use for New Windows") { workspace.reading.useForNewWindows() }
-                }
+                Text("For New Windows")
+                Divider()
+                ReadingMenuContent(choices: Bindable(settings).readingDefaults)
+                Divider()
+                Toggle("Open Markdown as Preview", isOn: Bindable(settings).previewsMarkdown)
             }
-            .disabled(workspace == nil)
 
             Divider()
 

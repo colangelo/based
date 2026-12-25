@@ -46,13 +46,9 @@ enum BasedCLI {
     /// `waitingOn`, until each of those paths is closed in Based. One Based could not open is reported, and makes
     /// the exit 66 once the others are closed (#132).
     private static func send(_ request: [String: Any], waitingOn paths: Set<String> = [], bringToFront: Bool = false) -> Int32 {
-        guard ensureRunning() else {
-            printError("could not start Based")
-            return 69
-        }
-        // This launch's key, which the app wrote before it said it was ready.
-        guard let key = try? Data(contentsOf: CLIMessage.keyURL) else {
-            printError("can't read \(CLIMessage.keyURL.path(percentEncoded: false)), which Based writes at launch")
+        // The key of the running Based this asks, which it wrote at launch (#136).
+        guard let (keyFile, key) = ensureRunning() else {
+            printError("could not start Based, or read the key in \(CLIMessage.keyFolder.path(percentEncoded: false)) it writes at launch")
             return 69
         }
         let token = UUID().uuidString
@@ -90,10 +86,13 @@ enum BasedCLI {
 
         var message = request
         message["token"] = token
+        // For that Based only: every other one running ignores it (#136).
+        message["pid"] = Int(keyFile.pid)
+        message["keyID"] = keyFile.id
         message["signature"] = CLIMessage.signature(ofRequest: message, key: key)
         // Sent again until it is taken: one that arrives just before the app listens is lost (#101). The app takes a
-        // token once, so a copy that also arrives does nothing.
-        let deadline = Date(timeIntervalSinceNow: 5)
+        // token once: a copy that also arrives is only acked again, which helps when the first ack was lost (#136).
+        let deadline = Date(timeIntervalSinceNow: CLIMessage.resendWindow)
         repeat {
             center.postNotificationName(CLIMessage.request, object: nil, userInfo: message, deliverImmediately: true)
         } while !spin(until: { acknowledged }, timeout: 0.5) && Date() < deadline
@@ -105,7 +104,7 @@ enum BasedCLI {
         while !open.isEmpty {
             // Based quit with the file still open: the edit isn't known to be finished, so say so to the caller
             // (git, which would otherwise go on with the text as it was).
-            guard isRunning else {
+            guard CLIKeyFile.startTime(of: keyFile.pid) == keyFile.start else {
                 printError("Based quit before the file was closed")
                 return 69
             }
@@ -130,31 +129,26 @@ enum BasedCLI {
         !NSRunningApplication.runningApplications(withBundleIdentifier: CLIMessage.bundleIdentifier).isEmpty
     }
 
-    /// Starts this app's own bundle if Based isn't running, and waits until it listens: also when it is running but
-    /// was started a moment ago, by Finder or another `based` (#101).
-    private static func ensureRunning() -> Bool {
-        var ready = false
-        let center = DistributedNotificationCenter.default()
-        let observer = center.addObserver(forName: CLIMessage.ready, object: nil, queue: nil) { _ in ready = true }
-        defer { center.removeObserver(observer) }
+    /// Starts this app's own bundle if Based isn't running, and waits until one listens: also when it is running but
+    /// was started a moment ago, by Finder or another `based` (#101). A Based listens once its key file is written
+    /// (`CLIKeyFile`, #136); the one asked is this bundle's copy if it runs, else the newest.
+    private static func ensureRunning() -> (CLIKeyFile, Data)? {
         if !isRunning {
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.activates = true
             NSWorkspace.shared.openApplication(at: appURL, configuration: configuration) { _, _ in }
         }
-        return spin(until: { ready || isListening }, timeout: 15)
-    }
-
-    /// A Based that has finished launching and, when the key's date can be read, written its key since it started.
-    /// Until then the key on disk is the last launch's, which this one would refuse requests under.
-    private static var isListening: Bool {
-        let written = (try? FileManager.default.attributesOfItem(atPath: CLIMessage.keyURL.path(percentEncoded: false)))?[
-            .modificationDate] as? Date
-        return NSRunningApplication.runningApplications(withBundleIdentifier: CLIMessage.bundleIdentifier).contains {
-            guard $0.isFinishedLaunching else { return false }
-            guard let written, let launched = $0.launchDate else { return true }
-            return written >= launched
-        }
+        var found: (CLIKeyFile, Data)?
+        _ = spin(until: {
+            let files = CLIKeyFile.all(in: CLIMessage.keyFolder)
+            if let file = CLIKeyFile.pick(files, ownApp: appURL, startTime: CLIKeyFile.startTime(of:),
+                                          basedBundle: CLIKeyFile.basedBundle(of:)),
+               let key = file.key(in: CLIMessage.keyFolder) {
+                found = (file, key)
+            }
+            return found != nil
+        }, timeout: 15)
+        return found
     }
 
     /// Runs the run loop (where the notifications arrive) until `condition` holds or `timeout` passes.

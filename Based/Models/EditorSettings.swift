@@ -435,6 +435,21 @@ final class EditorSettings {
         }
     }
 
+    /// Where a new window's `ReadingStyle` starts: View › Reading sets them, and settings.toml `[preview]`.
+    var readingDefaults: ReadingChoices {
+        get {
+            ReadingChoices(theme: readingTheme, font: readingFont, size: readingSize, width: readingWidth,
+                           previewsMarkdown: previewsMarkdown)
+        }
+        set {
+            readingTheme = newValue.theme
+            readingFont = newValue.font
+            readingSize = newValue.size
+            readingWidth = newValue.width
+            previewsMarkdown = newValue.previewsMarkdown
+        }
+    }
+
     private func storeReading<T: ReadingChoice>(_ value: T, _ oldValue: T, _ key: String, _ defaultValue: T) {
         guard value != oldValue else { return }
         store(value.rawValue, key, isDefault: value == defaultValue)

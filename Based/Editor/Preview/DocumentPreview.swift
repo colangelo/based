@@ -464,7 +464,7 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
           -webkit-font-smoothing: antialiased;
         }
         \(reading.themeCSS)
-        /* The text column, as wide as View › Reading › Width says, in the middle of the pane (#124). */
+        /* The text column, as wide as the window's Reading › Width says, in the middle of the pane (#124). */
         article { padding: 24px 32px 48px; max-width: \(reading.width.characters)ch; margin: 0 auto; }
         h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 1.4em 0 0.6em; font-weight: 650; }
         h1 { font-size: 2.1em; line-height: 1.1; } h2 { font-size: 1.4em; line-height: 1.2; } h3 { font-size: 1.2em; }

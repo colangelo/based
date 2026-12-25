@@ -190,12 +190,15 @@ enum SystemKeyCommand: String, CaseIterable, Identifiable {
     case spotlight
     case finderSearch
     case inputSource
+    case nextInputSource
     case missionControl
     case appWindows
     case spaceLeft
     case spaceRight
     case screenshot
     case screenshotArea
+    case screenshotToClipboard
+    case screenshotAreaToClipboard
     case screenshotTools
     case lookUp
     case dock
@@ -258,12 +261,15 @@ enum SystemKeyCommand: String, CaseIterable, Identifiable {
         case .spotlight: "Spotlight (macOS)"
         case .finderSearch: "Search in Finder (macOS)"
         case .inputSource: "Previous input source (macOS)"
+        case .nextInputSource: "Next input source (macOS)"
         case .missionControl: "Mission Control (macOS)"
         case .appWindows: "Application windows (macOS)"
         case .spaceLeft: "Move a space left (macOS)"
         case .spaceRight: "Move a space right (macOS)"
         case .screenshot: "Screenshot (macOS)"
         case .screenshotArea: "Screenshot of an area (macOS)"
+        case .screenshotToClipboard: "Screenshot to the clipboard (macOS)"
+        case .screenshotAreaToClipboard: "Screenshot of an area to the clipboard (macOS)"
         case .screenshotTools: "Screenshot and recording options (macOS)"
         case .lookUp: "Look Up (macOS)"
         case .dock: "Hide or show the Dock (macOS)"
@@ -325,12 +331,15 @@ enum SystemKeyCommand: String, CaseIterable, Identifiable {
         case .spotlight: .init(key: .space, modifiers: .command)!
         case .finderSearch: .init(key: .space, modifiers: [.option, .command])!
         case .inputSource: .init(key: .space, modifiers: .control)!
+        case .nextInputSource: .init(key: .space, modifiers: [.control, .option])!
         case .missionControl: .init(key: .upArrow, modifiers: .control)!
         case .appWindows: .init(key: .downArrow, modifiers: .control)!
         case .spaceLeft: .init(key: .leftArrow, modifiers: .control)!
         case .spaceRight: .init(key: .rightArrow, modifiers: .control)!
         case .screenshot: .init(key: "3", modifiers: [.shift, .command])!
         case .screenshotArea: .init(key: "4", modifiers: [.shift, .command])!
+        case .screenshotToClipboard: .init(key: "3", modifiers: [.control, .shift, .command])!
+        case .screenshotAreaToClipboard: .init(key: "4", modifiers: [.control, .shift, .command])!
         case .screenshotTools: .init(key: "5", modifiers: [.shift, .command])!
         case .lookUp: .init(key: "d", modifiers: [.control, .command])!
         case .dock: .init(key: "d", modifiers: [.option, .command])!

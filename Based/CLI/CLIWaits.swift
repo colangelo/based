@@ -28,4 +28,13 @@ struct CLIWaits {
         waiters.removeValue(forKey: url.path(percentEncoded: false))
             ?? waiters.removeValue(forKey: CLIMessage.key(url)) ?? []
     }
+
+    /// The file's tab is `new` now: it opened under that path, or was renamed or saved under another name. Its waits go
+    /// with it, kept by the tab's own path, so the tab's close ends them; left under the old path they would hang
+    /// (#136).
+    mutating func move(_ old: URL, to new: URL) {
+        let moving = take(old)
+        guard !moving.isEmpty else { return }
+        waiters[new.path(percentEncoded: false), default: []].formUnion(moving)
+    }
 }

@@ -69,7 +69,11 @@ struct UnsavedChangesGuard: NSViewRepresentable {
 
         /// Hot exit (#97): every window's unsaved text is copied first, so quitting asks only about what was not.
         static func prepareForQuitting() {
-            for view in all.allObjects where view.window != nil { view.workspace?.syncBackups(wait: true) }
+            for view in all.allObjects where view.window != nil {
+                // A new attempt: a Don't Save given in an earlier, cancelled quit no longer holds (#137).
+                view.workspace?.forgetDontSave()
+                view.workspace?.syncBackups(wait: true)
+            }
         }
 
         /// Quitting is certain: each window keeps its copies for the next launch, or drops them after Don't Save.

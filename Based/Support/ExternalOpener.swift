@@ -37,6 +37,7 @@ final class ExternalOpener {
         guard !hasReopened, let openWindow else { return }
         hasReopened = true
         let reopensAll = EditorSettings.shared.reopensWindows
+        var reopened: [OpenWindowsStore.Window] = []
         for window in OpenWindowsStore.shared.lastSession {
             switch window {
             case .project(let id):
@@ -44,15 +45,21 @@ final class ExternalOpener {
                 // A window that holds unsaved text hot exit kept reopens even so: losing the text from view is
                 // worse than not following the setting (#97).
                 guard reopensAll || HotExit.Store.shared?.hasEntries(root: project.path) == true else { continue }
+                reopened.append(window)
                 openWindow(id: WindowID.workspace, value: id)
             case .reader(let path):
                 guard reopensAll else { continue }
                 let url = URL(filePath: path)
                 guard FileManager.default.fileExists(atPath: path) else { continue }
-                pendingReaderFiles[Self.readerKey(for: url)] = []
-                openWindow(id: WindowID.reader, value: url.standardizedFileURL)
+                let value = url.standardizedFileURL
+                _ = readerWindows.add([], for: value)
+                readerRoots[Self.readerKey(for: url)] = value
+                reopened.append(window)
+                openWindow(id: WindowID.reader, value: value)
             }
         }
+        // Before any of them loads: each starts from its own reading choices, and no other window does.
+        OpenWindowsStore.shared.didReopen(reopened)
     }
 
     /// For the menu commands, whose body runs on every update: sets the opener
@@ -63,8 +70,8 @@ final class ExternalOpener {
 
     /// Requests that came in before any window could open others (at launch).
     @ObservationIgnored private var queued: [OutsideFile] = []
-    /// Files to open once their project's window has loaded.
-    @ObservationIgnored private var pendingFiles: [RecentProject.ID: [URL]] = [:]
+    /// Files to open once their project's window has loaded, and the project windows that could not load (#136).
+    @ObservationIgnored private var projectWindows = WindowQueue<RecentProject.ID, () -> Void>()
     private var workspaces: [WeakWorkspace] = []
 
     private struct WeakWorkspace {
@@ -99,7 +106,7 @@ final class ExternalOpener {
         workspaces.removeAll { $0.workspace == nil }
         workspaces.append(WeakWorkspace(workspace: workspace))
         OpenWindowsStore.shared.add(.project(projectID), for: workspace)
-        for url in pendingFiles.removeValue(forKey: projectID) ?? [] {
+        for url in projectWindows.didLoad(projectID) {
             open(url, in: workspace)
         }
     }
@@ -109,9 +116,27 @@ final class ExternalOpener {
         workspaces.compactMap(\.workspace).filter { !$0.isScratch }
     }
 
-    /// A project window that couldn't load its folder: the files waiting for it never open.
-    func workspaceDidFail(projectID: RecentProject.ID) {
-        didNotOpen(pendingFiles.removeValue(forKey: projectID) ?? [])
+    /// A project window that couldn't load its folder: the files waiting for it never open. It stays, showing why,
+    /// and is what SwiftUI brings forward when its project is asked for again: then it runs `retry` (#136).
+    func workspaceDidFail(projectID: RecentProject.ID, retry: @escaping () -> Void) {
+        didNotOpen(projectWindows.didFail(projectID, retry: retry))
+    }
+
+    /// A project window closed without loading: the files still waiting for it never open.
+    func workspaceDidCloseUnloaded(projectID: RecentProject.ID) {
+        didNotOpen(projectWindows.didClose(projectID))
+    }
+
+    /// Opens the project's window, or brings it forward: one that could not load tries again (#136).
+    func showProject(_ id: RecentProject.ID, openWindow: OpenWindowAction) {
+        openWindow(id: WindowID.workspace, value: id)
+        projectWindows.retry(id)?()
+    }
+
+    private func openProjectWindow(_ id: RecentProject.ID, for url: URL, openWindow: OpenWindowAction) {
+        let step = projectWindows.add([url], for: id)
+        openWindow(id: WindowID.workspace, value: id)
+        if case .retry(let retry) = step { retry() }
     }
 
     func workspaceDidClose(_ workspace: WorkspaceModel) {
@@ -132,27 +157,42 @@ final class ExternalOpener {
 
     // MARK: Reader windows
 
-    /// Reader windows by their root (`projectFolder(for:)` of their first file).
-    @ObservationIgnored private var readers: [String: WeakWorkspace] = [:]
-    /// More files for a reader window that is still opening.
-    @ObservationIgnored private var pendingReaderFiles: [String: [URL]] = [:]
+    /// Reader windows by the file each was opened for (its window's value).
+    @ObservationIgnored private var readers: [URL: WeakWorkspace] = [:]
+    /// More files for reader windows that are still opening, by the file each was opened for, and the readers that
+    /// could not load. By that file, not by the root it computes: the root reads Recent Projects, which a folder
+    /// registered in between changes, and an entry kept under the old root would never be taken (#136).
+    @ObservationIgnored private var readerWindows = WindowQueue<URL, () -> Void>()
+    /// The reader windows on the way, by the root (`readerKey`) the files that go to them are matched by.
+    @ObservationIgnored private var readerRoots: [String: URL] = [:]
 
     /// Called by a reader window once its workspace exists (also when macOS restores
     /// one at launch): shows its file, and any others from its folder that came in
     /// while it opened.
     func readerDidOpen(_ workspace: WorkspaceModel, file: URL) {
-        let key = Self.readerKey(for: file)
-        readers[key] = WeakWorkspace(workspace: workspace)
+        let value = file.standardizedFileURL
+        readers[value] = WeakWorkspace(workspace: workspace)
+        readerRoots = readerRoots.filter { $0.value != value }
         OpenWindowsStore.shared.add(.reader(file.path(percentEncoded: false)), for: workspace)
         openInReader(file, workspace)
-        for url in pendingReaderFiles.removeValue(forKey: key) ?? [] {
+        for url in readerWindows.didLoad(value) {
             openInReader(url, workspace)
         }
     }
 
-    /// A reader window that couldn't load its file (moved or deleted).
-    func readerDidFail(file: URL) {
-        didNotOpen([file] + (pendingReaderFiles.removeValue(forKey: Self.readerKey(for: file)) ?? []))
+    /// A reader window that couldn't load its file (moved or deleted). It stays, showing why, and runs `retry` when
+    /// its file is opened again (#136); files of its folder that come meanwhile get a window of their own.
+    func readerDidFail(file: URL, retry: @escaping () -> Void) {
+        let value = file.standardizedFileURL
+        readerRoots = readerRoots.filter { $0.value != value }
+        didNotOpen([file] + readerWindows.didFail(value, retry: retry))
+    }
+
+    /// A reader window closed without loading: the files still waiting for it never open.
+    func readerDidCloseUnloaded(file: URL) {
+        let value = file.standardizedFileURL
+        readerRoots = readerRoots.filter { $0.value != value }
+        didNotOpen(readerWindows.didClose(value))
     }
 
     /// Markdown, and HTML pages, which the preview shows as a browser would.
@@ -218,7 +258,7 @@ final class ExternalOpener {
         // By the name the tab will show, as its buffer picks Markdown or HTML by it: a `README.md` that links to a
         // page is read as Markdown, not run as HTML.
         let isReadable = Self.opensInReader(url.deletingLastPathComponent().appending(path: file.name))
-        if let workspace = openWorkspace(containing: url) {
+        if let workspace = openWorkspace(showing: url) ?? openWorkspace(containing: url) {
             let wentToLine = open(url, in: workspace)
             // Markdown and HTML from outside are opened to be read, so they show as
             // a preview, but the project window keeps its own sidebar and terminal.
@@ -234,19 +274,22 @@ final class ExternalOpener {
             if let reader = openReader(containing: url) {
                 openInReader(url, reader)
                 reader.window?.makeKeyAndOrderFront(nil)
-            } else if pendingReaderFiles[key] != nil {
+            } else if let onTheWay = readerRoots[key] {
                 // Its window is on the way (several files opened at once).
-                pendingReaderFiles[key]?.append(url)
+                if case .retry(let retry) = readerWindows.add([url], for: onTheWay) { retry() }
             } else {
-                pendingReaderFiles[key] = []
-                openWindow(id: WindowID.reader, value: url.standardizedFileURL)
+                let value = url.standardizedFileURL
+                let step = readerWindows.add([], for: value)
+                readerRoots[key] = value
+                // A reader of this very file that could not load is brought forward, and loads again.
+                openWindow(id: WindowID.reader, value: value)
+                if case .retry(let retry) = step { retry() }
             }
             return
         }
         do {
             let project = try RecentProjectsStore.shared.register(Self.projectFolder(for: url))
-            pendingFiles[project.id, default: []].append(url)
-            openWindow(id: WindowID.workspace, value: project.id)
+            openProjectWindow(project.id, for: url, openWindow: openWindow)
         } catch {
             didNotOpen([url])
             NSAlert(error: error).runModal()
@@ -280,6 +323,13 @@ final class ExternalOpener {
             target = relative.reduce(root) { $0.appending(path: $1, directoryHint: .isDirectory) }
                 .appending(path: url.lastPathComponent, directoryHint: .notDirectory)
         }
+        // A tab already on the file by another path (a link's, opened from the tree) is the file's tab: a second
+        // buffer of one file would keep apart what each shows and saves (#136).
+        if workspace.buffers[target] == nil, let open = OutsideFile.tab(showing: url, among: workspace.openTabs) {
+            target = open
+        }
+        // From here on its `--wait`s are kept by the tab, which a rename or Save As moves (#136).
+        CLIBridge.shared.tabMoved(url, to: target)
         let line = pendingLines.removeValue(forKey: CLIMessage.key(url))
         let name = pendingNames.removeValue(forKey: CLIMessage.key(url))
         workspace.open(target, preferSource: line != nil, named: name)
@@ -295,6 +345,11 @@ final class ExternalOpener {
         return workspaces.compactMap(\.workspace).first {
             !$0.isScratch && Self.components($0.rootURL) == Self.components(folder)
         }
+    }
+
+    /// The open project window that already has a tab on the file `url`, by whatever path (#136).
+    private func openWorkspace(showing url: URL) -> WorkspaceModel? {
+        workspaces.compactMap(\.workspace).first { OutsideFile.tab(showing: url, among: $0.openTabs) != nil }
     }
 
     /// The open project with the deepest root above `url`.

@@ -778,6 +778,9 @@ final class GitModel {
                 let subject = shown?.hash == expected.hash ? shown?.subject : nil
                 let words = GitRunner.headMovedWords(shown: subject, expected: expected, found: found, action: operation.headMovedAction)
                 self.onFailure?(Failure(title: words.title, details: words.text))
+            case .landedUnknown(let found):
+                let words = GitRunner.landedUnknownWords(found: found, action: operation.headMovedAction)
+                self.onFailure?(Failure(title: words.title, details: words.text))
             case .cancelled(let state, let lockLeft):
                 self.report(state, lockLeft: lockLeft, after: operation, head: snapshot?.branch.head)
             }

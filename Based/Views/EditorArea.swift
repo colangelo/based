@@ -1444,14 +1444,14 @@ private struct WordWrapToggle: View {
     }
 }
 
-/// This window's Markdown preview reading choices (View › Reading), beside its shield, as Safari's Reader puts
-/// its Aa.
+/// This window's Markdown preview reading choices (View › Reading in This Window), beside its shield, as Safari's
+/// Reader puts its Aa. View › Reading holds the defaults for new windows.
 private struct ReadingMenu: View {
-    let style: ReadingStyle
+    @Bindable var style: ReadingStyle
 
     var body: some View {
         Menu {
-            ReadingMenuContent(style: style)
+            ReadingMenuContent(choices: $style.choices)
         } label: {
             Image(systemName: "textformat.size")
                 .frame(width: 26, height: 22)
@@ -1462,7 +1462,7 @@ private struct ReadingMenu: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .foregroundStyle(.secondary)
-        .help("Reading: theme, font, size and width")
+        .help("Reading in this window: theme, font, size and width")
         .accessibilityLabel("Reading")
     }
 }

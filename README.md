@@ -86,12 +86,12 @@ Needs macOS 26 or later.
   for another. While every choice is left as it is, the editor keeps the macOS cursor.
 - **Markdown preview**, with highlighted code blocks, and with Mermaid sequence diagrams
   (`sequenceDiagram` in a `mermaid` code block) drawn as diagrams: the first 20 in a file, up to
-  200 KB of them; the rest, and any drawing over 2 MB, show as code. View › Reading (or the Aa
-  button beside the preview) sets the window's theme (auto, light, dark), font (system, rounded,
-  serif), size (small, medium, large; ⌘+ and ⌘− still zoom) and text width (narrow, normal,
-  wide); Use for New Windows makes them the default. A window remembers your last choice of
-  source or preview (⇧⌘V) for the next Markdown file it opens; new and conflicted files open as
-  source.
+  200 KB of them; the rest, and any drawing over 2 MB, show as code. The Aa button beside the
+  preview (or View › Reading in This Window) sets the window's theme (auto, light, dark), font
+  (system, rounded, serif), size (small, medium, large; ⌘+ and ⌘− still zoom) and text width
+  (narrow, normal, wide); View › Reading sets what a new window starts with. A window remembers
+  your last choice of source or preview (⇧⌘V) for the next Markdown file it opens; new and
+  conflicted files open as source. A window Based reopens at launch keeps its own choices.
 - **CSV preview.** See `.csv` and `.tsv` files as a table.
 - **HTML preview.** `.html` files render as in a browser, with their styles and images,
   and with your unsaved changes. Scripts are off until you allow them for the file in

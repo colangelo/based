@@ -95,6 +95,8 @@ nonisolated enum TextFile {
             }
         }
         guard ftruncate(descriptor, off_t(data.count)) == 0 else { throw failure() }
+        // On disk before the save counts as done: the atomic write's rename has no such gap to cover (#137).
+        guard fsync(descriptor) == 0 else { throw failure() }
         return true
     }
 

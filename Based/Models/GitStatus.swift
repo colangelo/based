@@ -268,8 +268,8 @@ nonisolated enum GitStatus {
             "diff", "--no-relative", "--name-only", "--diff-filter=U", "-z",
         ]) {
             // With its slash, so that a folder "sub" does not take in "sub2/x".
-            let folder = Data((repository.prefix.hasSuffix("/") ? repository.prefix : repository.prefix + "/").utf8)
-            snapshot.conflictsElsewhere = Set(unmerged.split(separator: 0)).count { !$0.starts(with: folder) }
+            let folder = repository.prefix.hasSuffix("/") ? repository.prefix : repository.prefix + "/"
+            snapshot.conflictsElsewhere = Set(unmerged.split(separator: 0)).count { !String(decoding: $0, as: UTF8.self).hasPrefix(folder) }
         }
         return snapshot
     }
@@ -832,6 +832,11 @@ nonisolated enum Git {
         return environment
     }()
 
+    /// Set around the commands of a commit or amend Based makes: git writes it into HEAD's reflog entry for that
+    /// commit (`GIT_REFLOG_ACTION`) in place of "commit", so a commit made meanwhile in a terminal, which has none, is
+    /// told apart (#138). Only into the environment of the git being started, and the hooks it runs.
+    @TaskLocal static var reflogAction: String?
+
     /// The command's output, or `nil` if it couldn't start or failed. With
     /// `mergingErrors`, what it wrote as errors is part of the output, in order,
     /// and the output is returned however it ended.
@@ -842,7 +847,7 @@ nonisolated enum Git {
         let process = Process()
         process.executableURL = URL(filePath: executable)
         process.arguments = arguments
-        process.environment = environment
+        process.environment = reflogAction.map { environment.merging(["GIT_REFLOG_ACTION": $0]) { $1 } } ?? environment
         let output = Pipe()
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output

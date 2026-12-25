@@ -47,6 +47,14 @@ struct WorkspaceWindow: View {
             load()
         }
         .onDisappear {
+            if workspace == nil {
+                // One that showed an error: files still on their way to it never open (#136).
+                if let projectID {
+                    ExternalOpener.shared.workspaceDidCloseUnloaded(projectID: projectID)
+                } else if let readerFile {
+                    ExternalOpener.shared.readerDidCloseUnloaded(file: readerFile)
+                }
+            }
             if let workspace, KeyWorkspace.shared.current === workspace {
                 KeyWorkspace.shared.current = nil
             }
@@ -75,11 +83,15 @@ struct WorkspaceWindow: View {
         if let readerFile {
             guard FileManager.default.fileExists(atPath: readerFile.path(percentEncoded: false)) else {
                 errorMessage = "“\(readerFile.lastPathComponent)” may have been moved, renamed or deleted."
-                ExternalOpener.shared.readerDidFail(file: readerFile)
+                // Opened again, SwiftUI brings this window forward instead of making one: it loads again then (#136).
+                ExternalOpener.shared.readerDidFail(file: readerFile) { load() }
                 return
             }
-            let workspace = WorkspaceModel(rootURL: ExternalOpener.projectFolder(for: readerFile), kind: .reader(readerFile))
+            let workspace = WorkspaceModel(
+                rootURL: ExternalOpener.projectFolder(for: readerFile), kind: .reader(readerFile),
+                reading: OpenWindowsStore.shared.reading(for: .reader(readerFile.path(percentEncoded: false))))
             self.workspace = workspace
+            errorMessage = nil
             ExternalOpener.shared.readerDidOpen(workspace, file: readerFile)
             return
         }
@@ -92,12 +104,13 @@ struct WorkspaceWindow: View {
         }
         do {
             let url = try RecentProjectsStore.shared.resolveURL(for: projectID)
-            let workspace = WorkspaceModel(rootURL: url)
+            let workspace = WorkspaceModel(rootURL: url, reading: OpenWindowsStore.shared.reading(for: .project(projectID)))
             self.workspace = workspace
+            errorMessage = nil
             ExternalOpener.shared.workspaceDidOpen(workspace, projectID: projectID)
         } catch {
             errorMessage = error.localizedDescription
-            ExternalOpener.shared.workspaceDidFail(projectID: projectID)
+            ExternalOpener.shared.workspaceDidFail(projectID: projectID) { load() }
         }
     }
 }
@@ -129,7 +142,8 @@ extension WorkspaceWindow {
         do {
             let project = try RecentProjectsStore.shared.register(folder)
             let root = (try? RecentProjectsStore.shared.resolveURL(for: project.id)) ?? folder
-            let model = WorkspaceModel(rootURL: root, restoresSession: false)
+            // The same window: its reading choices stay.
+            let model = WorkspaceModel(rootURL: root, restoresSession: false, reading: scratch.reading.choices)
             model.window = scratch.window
             model.keepsWindowFrame = true
             model.adoptTabs(of: scratch)

@@ -22,3 +22,13 @@ nonisolated struct OutsideFile: Equatable, Sendable {
     /// The name to title its tab with when that is not the file's own (it came by a link), else nil.
     var linkName: String? { name == url.lastPathComponent ? nil : name }
 }
+
+extension OutsideFile {
+    /// The tab among `tabs` that already shows the file at `url`: one whose path resolves to the same file, as a tab
+    /// opened in the tree by a link's path does, or one spelled in another case on a disk that ignores case (#136).
+    /// Nil if none does, and the file opens as a tab of its own.
+    static func tab(showing url: URL, among tabs: [URL]) -> URL? {
+        let key = CLIMessage.key(url)
+        return tabs.first { $0.isFileURL && CLIMessage.key($0) == key }
+    }
+}

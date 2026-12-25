@@ -32,10 +32,9 @@ nonisolated struct GitStart: Sendable {
     var headParent: CommitID?
     var stashTop: CommitID?
     var snapshot: GitStatus.Snapshot?
-    /// The index as a tree, and HEAD's subject: a commit or amend that landed made a commit of that tree, and an
-    /// amend without a message keeps that subject.
-    var indexTree: TreeID?
-    var headSubject: String?
+    /// The `GIT_REFLOG_ACTION` a commit or amend runs with ("based-<uuid>"), which git writes into the reflog entry
+    /// of the commit it makes: nil for the other operations.
+    var reflogAction: String?
 }
 
 /// What is read after a run that the snapshot does not hold.
@@ -48,8 +47,9 @@ nonisolated struct GitAfterFacts: Sendable {
     var indexTree: TreeID?
     /// The branch a merge in progress is merging, read from MERGE_HEAD, for the words after a stopped Continue.
     var mergeHeadName: String?
-    /// HEAD's tree, and the newest message of HEAD's reflog ("commit: one"): a commit that landed made both.
-    var headTree: TreeID?
+    /// The newest entry of HEAD's reflog: the commit it moved HEAD to and its message ("based-<uuid>: one"). With no
+    /// reflog for HEAD, or one git did not write to, the commit is not HEAD's.
+    var reflogHead: CommitID?
     var reflogSubject: String?
     /// A pop got as far as dropping the stash.
     var reachedDropping = false
@@ -64,6 +64,9 @@ nonisolated enum GitRunResult: Sendable, Equatable {
     case failed(output: String)
     /// HEAD was not where the run needed it, or moved during it.
     case headMoved(expected: CommitID, found: CommitID?)
+    /// A stopped or failed commit or amend after which HEAD is a new commit on the right parent, but HEAD's reflog
+    /// did not record the move, so whether that commit is Based's or one made meanwhile can't be told.
+    case landedUnknown(found: CommitID?)
     case cancelled(LeftState, lockLeft: Bool)
 
     var isSuccess: Bool {
@@ -74,6 +77,8 @@ nonisolated enum GitRunResult: Sendable, Equatable {
 
 /// What a Cancel that did not land left behind: one case per row of the spec's table.
 nonisolated enum LeftState: Sendable, Equatable {
+    /// `committedNothing`: a Commit All that stopped after staging; `stagedAll` when nothing in the folder is left
+    /// unstaged (a hook can edit a file after `add -A`).
     case nothingChanged, staging, discarding, committedNothing(stagedAll: Bool)
     case mergeUnrecorded(from: String, index: TreeID), mergeInProgress(from: String), pullFetchedOnly
     case switchPartway(to: String, from: String)
@@ -105,7 +110,13 @@ extension LeftState {
         case .discarding:
             return ("Discarding stopped partway.", "Some files may already be back as staged or last committed.", [])
         case .committedNothing(let stagedAll):
-            guard stagedAll else { return nil }
+            guard stagedAll else {
+                return (
+                    "Committing stopped.",
+                    "Nothing was committed. Commit All stages every change first, and some changes in this folder are staged now. The Changes list shows each file as it is.",
+                    [.unstageAll]
+                )
+            }
             return ("Committing stopped.", "Nothing was committed. Every change in this folder is now staged, as Commit All does first.", [.unstageAll])
         case .mergeUnrecorded(let from, let index):
             return (
@@ -413,17 +424,20 @@ nonisolated enum GitRunner {
     static func run(
         _ op: GitOperation, in root: URL, cancellation: GitCancellation, phase: @Sendable (Phase) -> Void
     ) -> GitRunResult {
-        let start = readStart(root)
+        var start = readStart(root)
         if let expected = op.expectedHead, start.head != expected {
             return .headMoved(expected: expected, found: start.head)
         }
+        if op.isCommit { start.reflogAction = "based-" + UUID().uuidString.lowercased() }
         phase(.running)
         // The reads before and after go through no cancellation: a Cancel must not stop them.
         nonisolated(unsafe) var reachedDropping = false
         let outcome = GitCancellation.$current.withValue(cancellation) {
-            op.run(in: root) { next in
-                if next == .dropping { reachedDropping = true }
-                phase(next)
+            Git.$reflogAction.withValue(start.reflogAction) {
+                op.run(in: root) { next in
+                    if next == .dropping { reachedDropping = true }
+                    phase(next)
+                }
             }
         }
         let after = GitStatus.load(root: root)
@@ -431,8 +445,7 @@ nonisolated enum GitRunner {
         var facts = GitAfterFacts()
         facts.headParent = commit("HEAD^1", in: root)
         facts.stashParent = commit("refs/stash^1", in: root)
-        facts.headTree = tree("HEAD^{tree}", in: root)
-        facts.reflogSubject = reflogSubject(in: root)
+        (facts.reflogHead, facts.reflogSubject) = reflogTop(in: root)
         facts.reachedDropping = reachedDropping
         if cancellation.isCancelled, after?.pending?.kind == .merge {
             let named = Git.perform(["name-rev", "--name-only", "--no-undefined", "--refs=refs/heads/*", "MERGE_HEAD"], in: root)
@@ -457,24 +470,15 @@ nonisolated enum GitRunner {
     static func readStart(_ root: URL) -> GitStart {
         GitStart(
             head: commit("HEAD", in: root), headParent: commit("HEAD^1", in: root),
-            stashTop: commit("refs/stash", in: root), snapshot: GitStatus.load(root: root),
-            indexTree: indexTree(in: root), headSubject: headSubject(in: root)
+            stashTop: commit("refs/stash", in: root), snapshot: GitStatus.load(root: root)
         )
     }
 
-    private static func tree(_ name: String, in root: URL) -> TreeID? {
-        let found = Git.perform(["rev-parse", "--verify", "--quiet", name], in: root)
-        return found.succeeded ? TreeID(found.output) : nil
-    }
-
-    private static func reflogSubject(in root: URL) -> String? {
-        let found = Git.perform(["reflog", "-1", "--format=%gs"], in: root)
-        return found.succeeded ? found.output : nil
-    }
-
-    private static func headSubject(in root: URL) -> String? {
-        let found = Git.perform(["log", "-1", "--format=%s"], in: root)
-        return found.succeeded ? found.output : nil
+    /// HEAD's newest reflog entry: the commit and the message, split at the first space ("<hash> <message>").
+    private static func reflogTop(in root: URL) -> (CommitID?, String?) {
+        let found = Git.perform(["reflog", "show", "-1", "--format=%H %gs", "HEAD", "--"], in: root)
+        guard found.succeeded, let space = found.output.firstIndex(of: " ") else { return (nil, nil) }
+        return (CommitID(found.output[..<space]), String(found.output[found.output.index(after: space)...]))
     }
 
     private static func commit(_ name: String, in root: URL) -> CommitID? {
@@ -496,9 +500,12 @@ nonisolated enum GitRunner {
     ) -> GitRunResult {
         let landed = landed(op, start: start, after: after, headAfter: headAfter, stashes: stashes, facts: facts)
         // A commit or amend whose HEAD moved some other way is never a success. Only after a Cancel or a failure: a
-        // git that finished (exit 0, no Cancel) made its own commit, even when a hook re-staged files or rewrote
-        // the message, or the reflog is off, so the tree and reflog rules of `landed` would misjudge it.
+        // git that finished (exit 0, no Cancel) made its own commit, whatever the reflog says.
         if cancelled || exit != 0, let expected = op.rewrittenHead(start: start), !landed, headAfter != start.head {
+            // On the right parent, with no reflog entry for the move: Based's commit, or one made meanwhile.
+            if headAfter != nil, facts.headParent == op.landingParent(start: start), facts.reflogHead != headAfter {
+                return .landedUnknown(found: headAfter)
+            }
             return .headMoved(expected: expected, found: headAfter)
         }
         if cancelled {
@@ -509,11 +516,6 @@ nonisolated enum GitRunner {
         return .failed(output: output)
     }
 
-    private static func firstLine(_ message: String) -> String {
-        String(message.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")
-            .trimmingCharacters(in: .whitespaces)
-    }
-
     private static func landed(
         _ op: GitOperation, start: GitStart, after: GitStatus.Snapshot?, headAfter: CommitID?, stashes: [GitStash],
         facts: GitAfterFacts
@@ -521,16 +523,13 @@ nonisolated enum GitRunner {
         let moved = headAfter != nil && headAfter != start.head
         let local = Set(after?.localBranches ?? [])
         switch op {
-        case .commit(let message, let stagingAll):
-            // Its parent is the start HEAD, its tree is what was staged (with `stagingAll` the stage is made by the
-            // run itself, so the tree can't be known beforehand), and the newest reflog entry is this commit's: a
-            // commit made on the side has the same parent, and is told apart by the last two.
-            let said = start.head == nil ? "commit (initial): " : "commit: "
-            return moved && facts.headParent == start.head && (stagingAll || (start.indexTree != nil && facts.headTree == start.indexTree))
-                && facts.reflogSubject == said + firstLine(message)
-        case .amend(let message, _):
-            return moved && facts.headParent == start.headParent && start.indexTree != nil && facts.headTree == start.indexTree
-                && facts.reflogSubject == "commit (amend): " + firstLine(message ?? start.headSubject ?? "")
+        case .commit, .amend:
+            // On the parent it was made on (the start HEAD, or for an amend the start HEAD's parent), and the newest
+            // reflog entry moved HEAD to it under this run's own reflog action: a commit made on the side, in a
+            // terminal, has the same parent but not the action. Not the tree or the subject: a pre-commit hook can
+            // stage more files, a commit-msg hook can rewrite the message (#138).
+            guard moved, facts.headParent == op.landingParent(start: start), let action = start.reflogAction else { return false }
+            return facts.reflogHead == headAfter && facts.reflogSubject?.hasPrefix(action + ":") == true
         case .undoLastCommit:
             return moved && headAfter == start.headParent
         case .branchAt(let name, _), .create(let name):
@@ -572,7 +571,8 @@ nonisolated enum GitRunner {
         case .discard:
             return unchanged ? .nothingChanged : .discarding
         case .commit(_, let stagingAll):
-            return stagingAll && !unchanged ? .committedNothing(stagedAll: true) : .nothingChanged
+            guard stagingAll, !unchanged else { return .nothingChanged }
+            return .committedNothing(stagedAll: after?.unstaged.isEmpty == true)
         case .merge(let name):
             return unfinishedMerge(from: name, start: start, after: after, facts: facts)
         case .pull:
@@ -716,6 +716,16 @@ nonisolated enum GitRunner {
 
     // MARK: Words for a HEAD that moved (D13)
 
+    /// The sheet's title and text when a stopped commit or amend may have landed but the reflog can't say (#138).
+    static func landedUnknownWords(found: CommitID?, action: String) -> (title: String, text: String) {
+        let what = action == "amended" ? "the commit was amended" : "the commit was made"
+        let now = found.map { "at \($0.short)" } ?? "somewhere Based can’t read"
+        return (
+            "Based can’t tell whether \(what).",
+            "HEAD is now \(now), a new commit on the one Based started from, but this repository keeps no reflog for HEAD, so Based can’t tell whether that commit is its own or one made meanwhile, perhaps from a terminal. Check the history before you commit again."
+        )
+    }
+
     /// The sheet's title and text when HEAD is not where the panel showed it. `shown` is the subject of the commit
     /// Based showed as the last one, if it has it.
     static func headMovedWords(shown subject: String?, expected: CommitID, found: CommitID?, action: String) -> (title: String, text: String) {
@@ -735,6 +745,20 @@ extension GitOperation {
         case .commit: start.head
         case .amend(_, let expecting): expecting
         default: nil
+        }
+    }
+
+    /// The parent a commit or amend that landed has: the start HEAD, or for an amend that HEAD's parent.
+    nonisolated func landingParent(start: GitStart) -> CommitID? {
+        if case .amend = self { return start.headParent }
+        return start.head
+    }
+
+    /// A commit or amend: it runs under a reflog action of its own (`GitStart.reflogAction`).
+    nonisolated var isCommit: Bool {
+        switch self {
+        case .commit, .amend: true
+        default: false
         }
     }
 

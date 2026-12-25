@@ -45,6 +45,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return .terminateLater
     }
 
+    /// This process's `based` key file goes with it (#136).
+    func applicationWillTerminate(_ notification: Notification) {
+        CLIBridge.shared.stop()
+    }
+
     private func willQuit() {
         WorkspaceModel.isQuitting = true
         OpenWindowsStore.shared.freeze()

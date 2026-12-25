@@ -25,7 +25,7 @@ struct ProjectOpener {
     func open(url: URL) {
         do {
             let project = try store.register(url)
-            openWindow(id: WindowID.workspace, value: project.id)
+            ExternalOpener.shared.showProject(project.id, openWindow: openWindow)
         } catch {
             NSAlert(error: error).runModal()
         }
@@ -38,7 +38,7 @@ struct ProjectOpener {
                 throw CocoaError(.fileNoSuchFile)
             }
             store.markOpened(project.id)
-            openWindow(id: WindowID.workspace, value: project.id)
+            ExternalOpener.shared.showProject(project.id, openWindow: openWindow)
         } catch {
             let alert = NSAlert()
             alert.messageText = "“\(project.name)” couldn’t be opened."
