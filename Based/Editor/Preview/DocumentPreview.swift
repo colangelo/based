@@ -531,6 +531,10 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
           body { color: rgba(255, 255, 255, 0.88); }
           a { color: \(hex(link.dark)); }
           blockquote { color: rgba(255, 255, 255, 0.6); }
+          /* Mid gray barely lifts a dark page or the window's tinted glass: code gets a light chip with an edge,
+             a block a darker well with one, whatever the page behind it. */
+          :not(pre) > code { background: rgba(255, 255, 255, 0.13); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.10); }
+          pre { background: rgba(0, 0, 0, 0.30); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.10); }
           .csv th { background: rgba(44, 44, 46, 0.94); }
           .note { color: rgba(255, 255, 255, 0.5); }
           .diagram {
