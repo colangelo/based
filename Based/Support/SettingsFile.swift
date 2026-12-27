@@ -115,6 +115,7 @@ final class SettingsFile {
             for (name, value) in table { values["\(section).\(name)"] = value }
         }
         Self.migrateLegacyIcon(&values)
+        AppIconMigration.migrateDesign(&values)
         for key in values.keys.sorted() where Self.entries.first(where: { $0.key == key }) == nil {
             problems.append("“\(key)” isn’t a setting")
         }
@@ -406,6 +407,7 @@ final class SettingsFile {
         },
         windowStrength("window.statusStrength", "How much of its color the status bubble shows with the status style", WindowColors.defaultStatusStrength, \.statusStrength),
         windowStrength("window.tintStrength", "How strong the wash is with the tint style", WindowColors.defaultTintStrength, \.tintStrength),
+        iconChoice("icon.design", "The app icon's design. The cursor, weight and font below are the letter's.", AppIconChoice.defaultStyle.design, \.design),
         iconChoice("icon.theme", "The icon the Dock and app switcher show: System follows macOS, not Based's own appearance.", AppIconChoice.defaultStyle.theme, \.theme),
         iconChoice("icon.cursor", "The icon's cursor color.", AppIconChoice.defaultStyle.cursor, \.cursor),
         iconChoice("icon.weight", "The icon letter's weight.", AppIconChoice.defaultStyle.weight, \.weight),

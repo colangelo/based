@@ -1,25 +1,49 @@
 {
   "fill": {
-    "solid": "srgb:0.96471,0.96863,0.97647,1.00000"
+    "solid": "srgb:0.92941,0.30588,0.47059,1.00000"
   },
   "groups": [
     {
       "name": "mark",
       "layers": [
         {
-          "name": "cursor",
-          "image-name": "cursor.png",
-          "glass": false
+          "glass": false,
+          "image-name-specializations": [
+            {
+              "value": "cursor-light.svg"
+            },
+            {
+              "appearance": "dark",
+              "value": "cursor-dark.svg"
+            }
+          ],
+          "name": "cursor"
         },
         {
+          "glass": false,
+          "image-name-specializations": [
+            {
+              "value": "letter-light.svg"
+            },
+            {
+              "appearance": "dark",
+              "value": "letter-dark.svg"
+            }
+          ],
           "name": "letter",
-          "image-name": "letter.png",
-          "glass": false
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:1.00000,0.83529,0.85490,1.00000"
+              }
+            }
+          ]
         }
       ],
       "shadow": {
-        "kind": "neutral",
-        "opacity": 0.35
+        "kind": "none",
+        "opacity": 0
       },
       "translucency": {
         "enabled": false,
@@ -27,12 +51,46 @@
       }
     },
     {
-      "name": "tile",
+      "name": "sheet",
       "layers": [
         {
-          "name": "tile",
-          "image-name": "tile.png",
-          "glass": false
+          "glass": false,
+          "image-name-specializations": [
+            {
+              "value": "sheet-light.svg"
+            },
+            {
+              "appearance": "dark",
+              "value": "sheet-dark.svg"
+            }
+          ],
+          "name": "sheet"
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    },
+    {
+      "name": "ground",
+      "layers": [
+        {
+          "glass": false,
+          "image-name-specializations": [
+            {
+              "value": "ground-light.svg"
+            },
+            {
+              "appearance": "dark",
+              "value": "ground-dark.svg"
+            }
+          ],
+          "name": "ground"
         }
       ],
       "shadow": {

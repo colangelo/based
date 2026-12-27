@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The icon's preview and its four choices (theme, cursor color, weight, font), in Settings › General.
+/// The icon's preview and its choices (design, theme, and the letter's cursor color, weight and font), in Settings › General.
 struct AppIconSettingsSection: View {
     @Bindable private var choice = AppIconChoice.shared
 
@@ -13,6 +13,11 @@ struct AppIconSettingsSection: View {
                 .frame(maxWidth: .infinity)
                 .accessibilityLabel("App Icon preview")
                 .settingsRow("general.appIcon", takesFocus: false)
+            Picker("Design", selection: $choice.design) {
+                ForEach(AppIconDesign.allCases) { Text($0.title).tag($0) }
+            }
+            .tabsPickerStyle()
+            .settingsRow("general.appIcon.design")
             Picker("Theme", selection: $choice.theme) {
                 ForEach(AppIconTheme.allCases) { Text($0.title).tag($0) }
             }
@@ -21,20 +26,23 @@ struct AppIconSettingsSection: View {
             LabeledContent("Cursor") {
                 AppIconCursorSwatches(choice: choice)
             }
+            .disabled(choice.design == .sheet)
             .settingsRow("general.appIcon.cursor", takesFocus: false)
             Picker("Weight", selection: $choice.weight) {
                 ForEach(AppIconWeight.allCases) { Text(choice.font.weightTitle($0)).tag($0) }
             }
+            .disabled(choice.design == .sheet)
             .tabsPickerStyle()
             .settingsRow("general.appIcon.weight")
             Picker("Font", selection: $choice.font) {
                 ForEach(AppIconFont.allCases) { Text($0.title).tag($0) }
             }
+            .disabled(choice.design == .sheet)
             .settingsRow("general.appIcon.font")
         } header: {
             Text("App Icon")
         } footer: {
-            Text("Shows in the Dock, also after Based quits, and in the app switcher. Finder keeps the standard icon.")
+            Text("Shows in the Dock, also after Based quits, and in the app switcher. Finder keeps the standard icon. Cursor, weight and font are the letter’s.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

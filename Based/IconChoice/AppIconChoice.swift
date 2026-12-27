@@ -1,8 +1,8 @@
 import AppKit
 import Observation
 
-// App icon choice: Settings › General offers four choices for the icon the Dock and the app switcher show: the
-// theme, the cursor's color, the letter's weight and the letter's font. `AppIconRenderer` (IconRender/, also
+// App icon choice: Settings › General offers the icon the Dock and the app switcher show: the design (the sheet or the
+// letter), the theme, and for the letter the cursor's color, the weight and the font. `AppIconRenderer` (IconRender/, also
 // compiled into the Dock tile plug-in) draws it from the masks in `Icons/`; while Based is closed the plug-in
 // (BasedDockTile/) shows it. The feature lives in this folder and IconRender/; the rest of Based touches it in a
 // few one-line hooks (`AppIconSettingsSection` in Settings, `AppIconChoice.shared.apply()` at launch,
@@ -16,10 +16,16 @@ final class AppIconChoice {
     static let defaultStyle = AppIconStyle.standard
 
     private enum Key {
+        /// Not `appIconDesign`, which older versions stored another choice under (`AppIconMigration`).
+        static let design = "appIconDrawing"
         static let theme = "appIconTheme"
         static let cursor = "appIconCursor"
         static let weight = "appIconWeight"
         static let font = "appIconFont"
+    }
+
+    var design: AppIconDesign {
+        didSet { if design != oldValue { changed(Key.design, design.rawValue) } }
     }
 
     var theme: AppIconTheme {
@@ -47,6 +53,9 @@ final class AppIconChoice {
     private init() {
         let defaults = UserDefaults.standard
         AppIconMigration.migrate(defaults, themeKey: Key.theme, cursorKey: Key.cursor)
+        AppIconMigration.migrateDesign(defaults, designKey: Key.design, themeKey: Key.theme, cursorKey: Key.cursor,
+                                       weightKey: Key.weight, fontKey: Key.font)
+        design = defaults.string(forKey: Key.design).flatMap(AppIconDesign.init) ?? Self.defaultStyle.design
         theme = defaults.string(forKey: Key.theme).flatMap(AppIconTheme.init) ?? Self.defaultStyle.theme
         cursor = defaults.string(forKey: Key.cursor).flatMap(AppIconCursor.init) ?? Self.defaultStyle.cursor
         weight = defaults.string(forKey: Key.weight).flatMap(AppIconWeight.init) ?? Self.defaultStyle.weight
@@ -64,7 +73,7 @@ final class AppIconChoice {
         }
     }
 
-    var style: AppIconStyle { AppIconStyle(theme: theme, cursor: cursor, weight: weight, font: font) }
+    var style: AppIconStyle { AppIconStyle(design: design, theme: theme, cursor: cursor, weight: weight, font: font) }
 
     /// The icon to draw in Based's own views: the chosen one, or the app's own icon as it was drawn before
     /// there was a choice. Reads the observable choice, so a view that uses it updates when the choice changes.

@@ -39,6 +39,7 @@ enum SettingsSearchIndex {
         SettingsSearchEntry("general.previewsFilesWithArrowKeys", "Show files in a preview tab as the arrow keys reach them in the file tree", section: "Projects", pane: .general, ["preview", "tab", "italic", "arrow", "keys", "sidebar", "explorer", "navigate"]),
         SettingsSearchEntry("general.fetches", "Fetch from a project’s git remote every few minutes", section: "Projects", pane: .general, ["git", "remote", "pull", "ssh", "automatic"]),
         SettingsSearchEntry("general.appIcon", "App Icon", section: "App Icon", pane: .general, ["dock", "design", "logo", "app switcher", "preview"]),
+        SettingsSearchEntry("general.appIcon.design", "Design", section: "App Icon", pane: .general, ["sheet", "page", "paper", "letter", "dock", "icon"]),
         SettingsSearchEntry("general.appIcon.theme", "Theme", section: "App Icon", pane: .general, ["light", "dark", "black", "system", "tile", "dock", "icon"]),
         SettingsSearchEntry("general.appIcon.cursor", "Cursor", section: "App Icon", pane: .general, ["color", "underscore", "yellow", "orange", "purple", "blue", "pink", "green", "red", "matrix", "dock", "icon"]),
         SettingsSearchEntry("general.appIcon.weight", "Weight", section: "App Icon", pane: .general, ["letter", "bold", "thin", "dock", "icon"]),

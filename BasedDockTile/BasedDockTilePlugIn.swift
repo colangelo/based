@@ -33,7 +33,8 @@ final class BasedDockTilePlugIn: NSObject, NSDockTilePlugIn {
             (CFPreferencesCopyAppValue(key as CFString, app) as? String).flatMap(T.init) ?? fallback
         }
         let standard = AppIconStyle.standard
-        let style = AppIconStyle(theme: stored("appIconTheme", standard.theme), cursor: stored("appIconCursor", standard.cursor),
+        let style = AppIconStyle(design: stored("appIconDrawing", standard.design),
+                                 theme: stored("appIconTheme", standard.theme), cursor: stored("appIconCursor", standard.cursor),
                                  weight: stored("appIconWeight", standard.weight), font: stored("appIconFont", standard.font))
         if let resources = Self.resources,
            let image = AppIconRenderer.image(style, isDark: AppIconRenderer.systemIsDark, resources: resources) {

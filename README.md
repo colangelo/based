@@ -73,10 +73,10 @@ Needs macOS 26 or later.
   A pane with no text status bar (an empty editor, an image, a PDF, a video, a preview) shows a
   small bubble in the same corner with the folder, the git branch and the Quick Open key, so the
   status bar style marks every window.
-- **A choice of app icon.** Based's icon is a "B" with a cursor on a paper tile. In Settings ›
-  General, set four things for the Dock and the app switcher: the theme (system, light, dark,
-  or black), the cursor's color, and the letter's weight and font, with a
-  preview of the result. The Dock keeps it after Based quits, through a Dock tile plug-in as Rex
+- **A choice of app icon.** Based's icon is a page with a "B" and a text cursor, and it follows macOS between
+  light and dark. In Settings › General, choose what the Dock and the app switcher show: that page or a plain
+  letter, the theme (system, light, dark, or black), and for the letter the cursor's color, the weight and the
+  font, with a preview of the result. The Dock keeps it after Based quits, through a Dock tile plug-in as Rex
   does; Finder keeps the standard icon.
 - **Your fonts.** Choose the editor's font, its weight and size, and set the sidebar's
   text size on its own, in Settings › Fonts & Colors.
