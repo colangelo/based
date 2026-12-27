@@ -112,6 +112,10 @@ final class WorkspaceModel {
     /// Kept until its view takes it: with the sidebar hidden, or in the other mode, the view
     /// does not exist yet when the shortcut asks, so it takes the request when it appears.
     @ObservationIgnored private var pendingSidebarFocus: SidebarFocus?
+    /// The pages links were followed from (#147).
+    @ObservationIgnored private var trail = ReadingTrail<ReadingPlace>()
+    /// The page a link is being followed from, until it has led somewhere.
+    @ObservationIgnored private var pageLeft: ReadingPlace?
     @ObservationIgnored private var treeFilterItems: ProjectFileIndex.Listing?
     @ObservationIgnored private var treeFilterTask: Task<Void, Never>?
     private(set) var isQuickOpenVisible = false
@@ -1853,6 +1857,7 @@ final class WorkspaceModel {
         // the project as its read root.
         buffer.openFile = { [weak self, weak buffer] target in
             guard let self else { return }
+            self.noteLeftPage()
             self.open(target)
             if buffer?.isRestricted == true { self.buffers[target]?.restrictForOutsideOpen() }
             self.reveal(target)
@@ -1860,6 +1865,11 @@ final class WorkspaceModel {
         buffer.openWikiLink = { [weak self, weak buffer] link in
             if let buffer { self?.openWikiLink(link, from: buffer) }
         }
+        buffer.leavePage = { [weak self, weak buffer] place in
+            if let buffer { self?.pageLeft = ReadingPlace(url: buffer.url, place: place, isRestricted: buffer.isRestricted) }
+        }
+        buffer.jumpInPage = { [weak self] in self?.noteLeftPage() }
+        buffer.readingKey = { [weak self] key in self?.performReadingKey(key) }
         buffer.onEdit = { [weak self, weak buffer] in
             guard let self, let url = buffer?.url else { return }
             for pane in self.panes(holding: url) { self.keepTab(url, in: pane) }
@@ -2331,6 +2341,67 @@ final class WorkspaceModel {
         if buffer.viewMode == .preview { buffer.setViewMode(.source, keepingPlace: false) }
     }
 
+    // MARK: Reading keys
+
+    /// A page a link was followed from, and how far down it was.
+    struct ReadingPlace: Equatable {
+        let url: URL
+        let place: Double
+        /// Opened from outside: it comes back under the same limits.
+        let isRestricted: Bool
+    }
+
+    /// Whether the focused pane shows a preview alone, which is what the reading keys are for.
+    var isReading: Bool {
+        guard let buffer = activeBuffer, buffer.preview != nil, !showsChanges(buffer, in: focusedPane) else { return false }
+        return viewMode(of: buffer, in: focusedPane) == .preview
+    }
+
+    /// A reading key, from the preview or from View › Read Preview.
+    func performReadingKey(_ key: ReadingKey) {
+        guard isReading, let buffer = activeBuffer, let preview = buffer.preview else { return }
+        switch key {
+        case .back, .forward:
+            preview.place { [weak self] place in self?.goAlongTrail(key, from: buffer, at: place) }
+        case .edit: setViewMode(.source, of: buffer, in: focusedPane)
+        default:
+            // From the menu or the palette, the keyboard goes to the page, where the next key belongs.
+            window?.makeFirstResponder(preview.webView)
+            preview.perform(key)
+        }
+    }
+
+    /// The link did lead somewhere: the page it was in is one to go back to.
+    private func noteLeftPage() {
+        guard let pageLeft else { return }
+        self.pageLeft = nil
+        trail.follow(from: pageLeft)
+    }
+
+    private func goAlongTrail(_ key: ReadingKey, from buffer: EditorBuffer, at place: Double) {
+        guard activeBuffer === buffer else { return }
+        let here = ReadingPlace(url: buffer.url, place: place, isRestricted: buffer.isRestricted)
+        guard let target = key == .back ? trail.goBack(from: here) : trail.goForward(from: here) else {
+            NSSound.beep()
+            return
+        }
+        if target.url != buffer.url {
+            // Its tab may have been closed since, and the file deleted.
+            guard buffers[target.url] != nil || FileManager.default.fileExists(atPath: target.url.path(percentEncoded: false)) else {
+                NSSound.beep()
+                return
+            }
+            // Not for a tab that is there: what has been allowed in it since stays so.
+            let isNew = buffers[target.url] == nil
+            open(target.url, preferSource: true)
+            if isNew, target.isRestricted { buffers[target.url]?.restrictForOutsideOpen() }
+            reveal(target.url)
+        }
+        guard let page = buffers[target.url], page.previewFormat != nil, !mayBeConflicted(page) else { return }
+        if !showsPreview(page, in: focusedPane) { switchView(of: page, to: .preview, in: focusedPane) }
+        page.preview?.restore(place: target.place)
+    }
+
     // MARK: Wikilinks
 
     /// Follows a `[[wikilink]]` clicked in a file's preview. One that leads nowhere beeps.
@@ -2352,6 +2423,7 @@ final class WorkspaceModel {
                 NSSound.beep()
                 return
             }
+            noteLeftPage()
             if target == buffer.url {
                 await goToHeading(of: link, in: buffer, pane: pane)
             } else {

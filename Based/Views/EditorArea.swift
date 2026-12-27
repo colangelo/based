@@ -1092,6 +1092,7 @@ private struct BufferView: View {
             let mode = workspace.viewMode(of: buffer, in: pane)
             if mode == .preview, let preview = buffer.preview {
                 PreviewHost(preview: preview, takesFocus: isFocused, isCurrent: isPreviewHost(in: .preview))
+                    .previewFindBar(preview.find)
             } else {
                 // The pane's own editor on the text, which other panes may show too.
                 let controller = buffer.editor(in: pane) ?? first
@@ -1132,6 +1133,7 @@ private struct BufferView: View {
                 } preview: {
                     if let preview {
                         SyncedPreview(preview: preview, controller: controller, isCurrent: isPreviewHost(in: .sideBySide))
+                            .previewFindBar(preview.find)
                     }
                 }
             }

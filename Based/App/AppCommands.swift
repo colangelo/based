@@ -275,6 +275,14 @@ struct AppCommands: Commands {
             }
             .disabled(workspace == nil)
 
+            // The reading keys (#147). Plain letters, so not as menu shortcuts, which would take them from the text.
+            Menu("Read Preview") {
+                ForEach(ReadingKey.allCases, id: \.self) { key in
+                    Button("\(key.title) (\(String(key.letter)))") { workspace?.performReadingKey(key) }
+                }
+            }
+            .disabled(workspace?.isReading != true)
+
             // In the focused pane: another pane with the file open may be showing them.
             let showsChanges = workspace.flatMap { workspace in
                 workspace.activeBuffer.map { workspace.showsChanges($0, in: workspace.focusedPane) }
@@ -455,17 +463,26 @@ struct AppCommands: Commands {
             Divider()
 
             // ⌘= also zooms in; see EditorSettings.installKeyboardShortcuts().
-            Button("Increase Font Size") { settings.increaseFontSize() }
-                .keybindShortcut(for: .increaseFontSize, keybinds)
-                .disabled(!settings.canIncreaseFontSize)
+            // On an HTML page with the keyboard they zoom that instead (#147).
+            let showsPage = workspace?.isReading == true && workspace?.activeBuffer?.previewFormat == .html
 
-            Button("Decrease Font Size") { settings.decreaseFontSize() }
-                .keybindShortcut(for: .decreaseFontSize, keybinds)
-                .disabled(!settings.canDecreaseFontSize)
+            Button("Increase Font Size") {
+                if !EditorSettings.zoomPage(.larger, in: workspace?.window) { settings.increaseFontSize() }
+            }
+            .keybindShortcut(for: .increaseFontSize, keybinds)
+            .disabled(!settings.canIncreaseFontSize && !showsPage)
 
-            Button("Reset Font Size") { settings.resetFontSize() }
-                .keybindShortcut(for: .resetFontSize, keybinds)
-                .disabled(settings.isDefaultFontSize)
+            Button("Decrease Font Size") {
+                if !EditorSettings.zoomPage(.smaller, in: workspace?.window) { settings.decreaseFontSize() }
+            }
+            .keybindShortcut(for: .decreaseFontSize, keybinds)
+            .disabled(!settings.canDecreaseFontSize && !showsPage)
+
+            Button("Reset Font Size") {
+                if !EditorSettings.zoomPage(.reset, in: workspace?.window) { settings.resetFontSize() }
+            }
+            .keybindShortcut(for: .resetFontSize, keybinds)
+            .disabled(settings.isDefaultFontSize && !showsPage)
         }
 
         // Tower stays a way out of the Source Control panel: these hand it the project or file.

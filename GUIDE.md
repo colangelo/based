@@ -100,10 +100,12 @@ Everything Based does, its keyboard shortcuts and its command line. The short ve
 - **Callouts.** GitHub's alerts (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` and `[!CAUTION]`) and
   Obsidian's callouts show in color with an icon in a Markdown preview. `> [!NOTE] Title` gives one a title
   of its own, and with `[!NOTE]+` or `[!NOTE]-` it folds: click its title, or Tab to it and press Return.
+- **Reading keys.** In a preview shown alone, plain letters move and follow links, and `e` goes to the text; see
+  [Reading keys](#reading-keys). They are in View › Read Preview too. ⌘F finds in the page.
 - **CSV preview.** See `.csv` and `.tsv` files as a table.
 - **HTML preview.** `.html` files render as in a browser, with their styles and images,
   and with your unsaved changes. Scripts are off until you allow them for the file in
-  the shield menu (or View › Run Scripts in Preview).
+  the shield menu (or View › Run Scripts in Preview). ⌘+, ⌘− and ⌘0 zoom the page.
 - **Images, PDFs and video.** Images, PDF files and videos open in their own tabs
   instead of as binary files. Animated GIFs, PNGs and WebPs play, a password-protected
   PDF asks for its password, and each tab keeps its place in its video. Links in a PDF open web and mail addresses only.
@@ -222,6 +224,25 @@ preset and can't be changed.
 | ⌥⌘I | Invisible characters |
 | ⌘+ / ⌘− / ⌘0 | Increase, decrease or reset the font size |
 | ⌥⌘T | Next appearance: System, Light, Dark |
+
+### Reading keys
+
+In a Markdown, CSV or HTML preview shown alone, in a project or a reader window:
+
+| Key | Action |
+|---|---|
+| `j` / `k` | A line down or up, as ↓ / ↑ and ⌃N / ⌃P |
+| `d` / `u` | Half a page down or up |
+| Space / ⇧Space | A page down or up |
+| `g` / `G` | Top or bottom of the page |
+| `n` / `p` | Next or previous heading |
+| `f` | Shows letters on the links in view: type one to open its link, Esc to stop |
+| `h` / `l` | Back to where a link was followed from, and forward again |
+| `e` | Edit: the text, at the same place |
+| ⌘F, then ⌘G / ⇧⌘G | Find in the page, next or previous match |
+
+Beside its text, a preview hands what you type to the text. In an HTML page the letters are the page's own while its
+scripts run, or while you type in one of its fields (Esc leaves the field).
 
 ## Command line
 

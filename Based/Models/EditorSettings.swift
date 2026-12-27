@@ -547,6 +547,17 @@ final class EditorSettings {
 
     // MARK: Font
 
+    /// Zooms the HTML page that has the keyboard in `window`. False when it's something else that has it, which the
+    /// font size is for.
+    static func zoomPage(_ zoom: PageZoom, in window: NSWindow?) -> Bool {
+        var view = window?.firstResponder as? NSView
+        while let current = view {
+            if let page = current as? PreviewWebView { return page.zoom(zoom) }
+            view = current.superview
+        }
+        return false
+    }
+
     func increaseFontSize() { setFontSize(fontSize + 1) }
     func decreaseFontSize() { setFontSize(fontSize - 1) }
     func resetFontSize() { setFontSize(Self.defaultFontSize) }
@@ -632,7 +643,7 @@ final class EditorSettings {
             guard let self, !keybinds.isRecorderWindow(event.window),
                   let pressed = Keybind(event: event) else { return event }
             if keybinds.isSameKeystroke(pressed, Self.zoomIn), !keybinds.isBound(pressed) {
-                self.increaseFontSize()
+                if !Self.zoomPage(.larger, in: event.window) { self.increaseFontSize() }
                 return nil
             }
             // ⌥Z, as in VS Code. Also in the View menu, but an editor with focus would

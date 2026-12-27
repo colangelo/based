@@ -30,10 +30,20 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
     var onOpenFile: ((URL) -> Void)?
     /// Follows a `[[wikilink]]` the user clicked, or pressed Return on.
     var onOpenWikiLink: ((WikiLink) -> Void)?
-    /// A character was typed; switch to the source and insert it.
+    /// A character was typed beside the text: it goes there.
     var onType: ((String) -> Void)?
     /// Escape was pressed; true when the keyboard went somewhere else.
     var onEscape: (() -> Bool)?
+    /// The preview is shown alone, not beside its text: plain letters are the reading keys (`ReadingKey`).
+    var isAlone: (() -> Bool)?
+    /// A link is about to be followed, from this place in the page.
+    var onLeave: ((Double) -> Void)?
+    /// A link led to another place in the same page: the place left is one to go back to.
+    var onJump: (() -> Void)?
+    /// One of the reading keys that isn't the page's own: back, forward, edit.
+    var onReadingKey: ((ReadingKey) -> Void)?
+    /// Find in the page (⌘F).
+    let find = PreviewFind()
     /// Keeps the editor beside the preview at the same place, while there is one.
     weak var scrollSync: PreviewScrollSync?
 
@@ -70,6 +80,16 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
     private var isUnloaded = false
     /// The page of a format Based renders is there, for `update(_:)` to change in place.
     private var isPageLoaded = false
+    /// The page is there, of any format, for `restore(place:)`.
+    private var isShown = false
+    /// Where to go once the page is there, back from a link.
+    private var placeToRestore: Double?
+    /// Something in the page that is typed in has the keyboard, so the letters are the page's.
+    private var isInField = false
+    /// The letters on the links, while one is being chosen.
+    private var hints: LinkHints?
+    /// Goes up with each ask for them, so that an answer that comes late isn't taken.
+    private var hintsAsked = 0
     private var baseURL: URL {
         URL(string: Self.scheme + "://local" + Self.encodedPath(fileURL.deletingLastPathComponent().path(percentEncoded: false)))!
     }
@@ -98,9 +118,16 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
                 source: Self.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient
             ))
         }
+        // In Based's own script world, for every format; see `ReadingScript`.
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: ReadingScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient
+        ))
         webView = PreviewWebView(frame: .zero, configuration: configuration)
         super.init()
         webView.navigationDelegate = self
+        webView.preview = self
+        find.webView = webView
+        configuration.userContentController.add(FieldMessageHandler(self), contentWorld: .defaultClient, name: ReadingScript.fieldMessage)
         if format.allowsSideBySide {
             // In Based's own script world, so that nothing in the document can post to it.
             configuration.userContentController.add(ScrollMessageHandler(self), contentWorld: .defaultClient, name: "basedScroll")
@@ -172,6 +199,8 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
     /// Renders the file's `text` and, once loaded, scrolls to the block nearest `line`.
     /// An HTML page has no source lines to match, and comes back to where it was.
     func show(_ text: String, line: Int) {
+        // The page that's there is on its way out, so a place to go to is for the next one.
+        isShown = false
         applyRemotePolicy { [weak self] in self?.render(text, line: line) }
     }
 
@@ -191,6 +220,7 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
             self.pendingLine = self.lineToShow ?? line
             self.lineToShow = nil
             self.isPageLoaded = false
+            self.pageWillLoad()
             self.isStartingPage = true
             self.pageNavigation = self.webView.loadHTMLString(Self.page(body: body, isTable: format.isTable, reading: self.reading), baseURL: self.baseURL)
         }
@@ -262,6 +292,136 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
             guard let position = message.body as? Double, position.isFinite else { return }
             preview?.scrollSync?.previewDidScroll(to: position)
         }
+    }
+
+    /// Hears whether a field has the keyboard, for the same reason through an object of its own.
+    private final class FieldMessageHandler: NSObject, WKScriptMessageHandler {
+        private weak var preview: DocumentPreview?
+
+        init(_ preview: DocumentPreview) {
+            self.preview = preview
+        }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let isInField = message.body as? Bool else { return }
+            preview?.isInField = isInField
+        }
+    }
+
+    // MARK: Reading keys
+
+    /// Whether plain letters are Based's: not beside the text, nor when the page may want them.
+    private var takesLetters: Bool {
+        isAlone?() == true && !isInField && !(format == .html && runsScripts)
+    }
+
+    /// Does what a key asks for; false for one that is the page's, or the text's beside it.
+    func handleKey(_ event: NSEvent) -> Bool {
+        if hints != nil {
+            if event.keyCode == 53 {  // Escape
+                clearHints()
+                return true
+            }
+            if let letter = ReadingKey.letter(of: event) {
+                chooseLink(letter)
+                return true
+            }
+            clearHints()
+        }
+        // Out of a field, so that the letters are the reading keys again. A page with its scripts on has its own ways.
+        if event.keyCode == 53, isInField, isAlone?() == true, !(format == .html && runsScripts) {
+            read("leaveField()")
+            return true
+        }
+        guard takesLetters, let letter = ReadingKey.letter(of: event) else { return false }
+        // Other letters do nothing here: one typed by mistake shouldn't change the file, and no page is listening.
+        guard let key = ReadingKey(letter: letter), key.repeats || !event.isARepeat else { return true }
+        perform(key)
+        return true
+    }
+
+    func perform(_ key: ReadingKey) {
+        switch key {
+        case .lineDown: read("line(1)")
+        case .lineUp: read("line(-1)")
+        case .halfPageDown: read("halfPage(1)")
+        case .halfPageUp: read("halfPage(-1)")
+        case .top: read("top()")
+        case .bottom: read("bottom()")
+        case .nextHeading: read("heading(1)")
+        case .previousHeading: read("heading(-1)")
+        case .links: showHints()
+        case .back, .forward, .edit: onReadingKey?(key)
+        }
+    }
+
+    private func read(_ call: String, then: ((Any?) -> Void)? = nil) {
+        webView.evaluateJavaScript("basedReading.\(call)", in: nil, in: .defaultClient) { result in then?(try? result.get()) }
+    }
+
+    private func showHints() {
+        hintsAsked += 1
+        let asked = hintsAsked
+        read("findLinks(\(LinkHints.limit))") { [weak self] answer in
+            guard let self, asked == hintsAsked else { return }
+            guard let count = (answer as? NSNumber)?.intValue, count > 0 else {
+                NSSound.beep()
+                return
+            }
+            let hints = LinkHints(count: count)
+            self.hints = hints
+            read("showHints([\(hints.labels.map { "'\($0)'" }.joined(separator: ","))])")
+        }
+    }
+
+    private func chooseLink(_ letter: Character) {
+        switch hints?.type(letter) {
+        case .open(let index):
+            hints = nil
+            // Chosen by the user just now, as with a click (`isUserActivationRecent`).
+            webView.noteUserActivation()
+            read("openLink(\(index))")
+        case .narrowed: read("narrowHints('\(hints?.typed ?? "")')")
+        case .some(.none), nil: NSSound.beep()
+        }
+    }
+
+    /// The letters go with a click, a scroll or another key.
+    func clearHints() {
+        hintsAsked += 1
+        guard hints != nil else { return }
+        hints = nil
+        read("clearHints()")
+    }
+
+    /// How far down the page is, for coming back to it. A page that never answers is at the top.
+    func place(_ completion: @escaping (Double) -> Void) {
+        var isDone = false
+        func finish(_ place: Double) {
+            guard !isDone else { return }
+            isDone = true
+            completion(place)
+        }
+        read("place()") { finish(($0 as? NSNumber)?.doubleValue ?? 0) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.scrollPositionTimeout) { finish(0) }
+    }
+
+    /// Goes back to a `place`, once the page is there.
+    func restore(place: Double) {
+        guard place.isFinite else { return }
+        guard isShown else {
+            placeToRestore = place
+            return
+        }
+        read("goTo(\(place))")
+    }
+
+    /// An HTML page's zoom (⌘+, ⌘−, ⌘0): its text has sizes of its own, which the editor's font size doesn't change.
+    /// False for the other formats, which follow that.
+    func zoom(_ zoom: PageZoom) -> Bool {
+        guard format == .html else { return false }
+        webView.pageZoom = zoom.applied(to: webView.pageZoom)
+        return true
     }
 
     /// Shows `html` as if it were the file. The text comes from the editor, not the
@@ -337,7 +497,14 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
         }
     }
 
+    private func pageWillLoad() {
+        isShown = false
+        isInField = false
+        clearHints()
+    }
+
     private func loadPage(_ html: String) {
+        pageWillLoad()
         isStartingPage = true
         pageNavigation = webView.loadHTMLString(html, baseURL: fileURL)
     }
@@ -369,6 +536,15 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
     // MARK: WKNavigationDelegate
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        // Not the empty page in place of one taken down.
+        if navigation === pageNavigation, !isUnloaded { isShown = true }
+        defer {
+            // After the place it opens at.
+            if isShown, let place = placeToRestore {
+                placeToRestore = nil
+                read("goTo(\(place))")
+            }
+        }
         if format == .html {
             if navigation === pageNavigation, let scroll = pendingScroll {
                 pendingScroll = nil
@@ -437,7 +613,16 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
               !loadsInPlace(url, navigationAction.navigationType) else {
             // The file as it is on disk, loaded for access to its folder, runs nothing.
             preferences.allowsContentJavaScript = format == .html && runsScripts && pendingHTML == nil
-            decisionHandler(.allow, preferences)
+            // A link to a place in the page: the one it's followed from is there to go back to.
+            if navigationAction.navigationType == .linkActivated, navigationAction.targetFrame?.isMainFrame == true,
+               (webView as? PreviewWebView)?.isUserActivationRecent == true {
+                leave { [weak self] in
+                    decisionHandler(.allow, preferences)
+                    self?.onJump?()
+                }
+            } else {
+                decisionHandler(.allow, preferences)
+            }
             return
         }
         decisionHandler(.cancel, preferences)
@@ -451,7 +636,7 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
                 let target = URL(filePath: url.path(percentEncoded: false))
                 var isDirectory: ObjCBool = false
                 if FileManager.default.fileExists(atPath: target.path(percentEncoded: false), isDirectory: &isDirectory), !isDirectory.boolValue {
-                    onOpenFile?(target)
+                    leave { [weak self] in self?.onOpenFile?(target) }
                 }
             } else if OutsideLink.mayOpen(url) {
                 NSWorkspace.shared.open(url)
@@ -465,22 +650,33 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
         if url.scheme?.lowercased() == WikiLink.scheme {
             // It may look through the whole project, so only for a real click or Return, not one a script made.
             guard (webView as? PreviewWebView)?.isUserActivationRecent == true, let link = WikiLink(url: url) else { return }
-            onOpenWikiLink?(link)
+            leave { [weak self] in self?.onOpenWikiLink?(link) }
         } else if url.scheme == Self.scheme {
             let path = url.path(percentEncoded: false)
             if let fragment = url.fragment, path == baseURL.path(percentEncoded: false) || path == fileURL.path(percentEncoded: false) {
                 // An #anchor in this document.
                 let id = fragment.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
-                webView.evaluateJavaScript("{ const target = document.getElementById('\(id)'); based.reveal(target); target?.scrollIntoView(); }", in: nil, in: .defaultClient) { _ in }
+                leave { [weak self] in
+                    webView.evaluateJavaScript("{ const target = document.getElementById('\(id)'); based.reveal(target); target?.scrollIntoView(); }", in: nil, in: .defaultClient) { _ in }
+                    self?.onJump?()
+                }
                 return
             }
             let target = URL(filePath: path)
             var isDirectory: ObjCBool = false
             if FileManager.default.fileExists(atPath: target.path(percentEncoded: false), isDirectory: &isDirectory), !isDirectory.boolValue {
-                onOpenFile?(target)
+                leave { [weak self] in self?.onOpenFile?(target) }
             }
         } else if OutsideLink.mayOpen(url) {
             NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// Follows a link once it's known where in the page that was.
+    private func leave(then follow: @escaping () -> Void) {
+        place { [weak self] place in
+            self?.onLeave?(place)
+            follow()
         }
     }
 
@@ -508,6 +704,7 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
         // A new process starts without the access the old one was given.
         hasReadAccess = false
         isPageLoaded = false
+        pageWillLoad()
         pendingHTML = nil
         accessNavigation = nil
         isStartingPage = false
@@ -831,8 +1028,8 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
     """
 }
 
-/// The preview's web view: printable keys hand control back to the editor, when
-/// `onType` is set.
+/// The preview's web view: beside the text, printable keys hand control back to the editor, when
+/// `onType` is set; alone, they are the reading keys.
 final class PreviewWebView: WKWebView {
     var onType: ((String) -> Void)?
     var onEscape: (() -> Bool)?
@@ -843,6 +1040,41 @@ final class PreviewWebView: WKWebView {
     /// allows.
     private var lastUserActivation = Date.distantPast
     var isUserActivationRecent: Bool { Date().timeIntervalSince(lastUserActivation) < 1 }
+    /// Its letter was typed (`LinkHints`), which is as good as a click on it.
+    func noteUserActivation() { lastUserActivation = Date() }
+
+    fileprivate weak var preview: DocumentPreview?
+
+    func zoom(_ zoom: PageZoom) -> Bool { preview?.zoom(zoom) == true }
+
+    override func mouseDown(with event: NSEvent) {
+        preview?.clearHints()
+        super.mouseDown(with: event)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        preview?.clearHints()
+        super.scrollWheel(with: event)
+    }
+
+    /// The Find menu's actions, which would go nowhere from a web page.
+    @objc func performFindPanelAction(_ sender: Any?) {
+        find(NSTextFinder.Action(rawValue: (sender as? NSValidatedUserInterfaceItem)?.tag ?? 1))
+    }
+
+    override func performTextFinderAction(_ sender: Any?) {
+        find(NSTextFinder.Action(rawValue: (sender as? NSValidatedUserInterfaceItem)?.tag ?? 1))
+    }
+
+    private func find(_ action: NSTextFinder.Action?) {
+        guard let find = preview?.find else { return }
+        switch action {
+        case .nextMatch: find.isVisible ? find.step(backwards: false) : find.show()
+        case .previousMatch: find.isVisible ? find.step(backwards: true) : find.show()
+        case .hideFindInterface: find.hide()
+        default: find.show()
+        }
+    }
 
     override func mouseUp(with event: NSEvent) {
         lastUserActivation = Date()
@@ -856,15 +1088,25 @@ final class PreviewWebView: WKWebView {
 
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 36 || event.keyCode == 76 { lastUserActivation = Date() }  // Return, Enter
-        if event.keyCode == 53, onEscape?() == true { return }  // Escape
+        if preview?.handleKey(event) == true { return }
+        if event.keyCode == 53, preview?.find.isVisible == true {  // Escape
+            preview?.find.hide()
+            return
+        }
+        if event.keyCode == 53, onEscape?() == true { return }
         // ⌃N / ⌃P scroll by a line, as ↓ / ↑ do: the arrows are not the only way.
         if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .control,
            let key = event.charactersIgnoringModifiers?.lowercased(), key == "n" || key == "p" {
-            evaluateJavaScript("window.scrollBy(0, \(key == "n" ? 40 : -40))", in: nil, in: .defaultClient) { _ in }
+            if let preview {
+                preview.perform(key == "n" ? .lineDown : .lineUp)
+            } else {
+                evaluateJavaScript("window.scrollBy(0, \(key == "n" ? 40 : -40))", in: nil, in: .defaultClient) { _ in }
+            }
             return
         }
         let modifiers = event.modifierFlags.intersection([.command, .control])
-        if let onType, modifiers.isEmpty, let characters = event.characters, !characters.isEmpty,
+        // Shown alone, a preview is read: typing there doesn't change the file, and `e` goes to the text.
+        if let onType, preview?.isAlone?() != true, modifiers.isEmpty, let characters = event.characters, !characters.isEmpty,
            characters.unicodeScalars.allSatisfy({ !CharacterSet.whitespacesAndNewlines.contains($0) && !CharacterSet.controlCharacters.contains($0) && $0.value < 0xF700 }) {
             onType(characters)
             return

@@ -108,6 +108,12 @@ final class EditorBuffer: Identifiable {
     @ObservationIgnored var openFile: ((URL) -> Void)?
     /// Follows a `[[wikilink]]` clicked in the preview.
     @ObservationIgnored var openWikiLink: ((WikiLink) -> Void)?
+    /// A link in the preview is about to be followed, from this place in its page (#147).
+    @ObservationIgnored var leavePage: ((Double) -> Void)?
+    /// It led to another place in the same page.
+    @ObservationIgnored var jumpInPage: (() -> Void)?
+    /// Back, forward or edit, from the preview.
+    @ObservationIgnored var readingKey: ((ReadingKey) -> Void)?
     /// The project folder, which an HTML preview may load files from.
     @ObservationIgnored var projectURL: URL?
     /// What the preview may do beyond showing the document: run an HTML page's
@@ -736,23 +742,16 @@ final class EditorBuffer: Identifiable {
             guard let self, self.viewMode == .sideBySide, let textView = self.textController?.textView else { return false }
             return textView.window?.makeFirstResponder(textView) ?? false
         }
+        // Beside the text, which only needs the keyboard; alone, the letters are the reading keys (#147).
         preview.onType = { [weak self] characters in
-            guard let self else { return }
-            if self.viewMode == .sideBySide {
-                // The editor is there already, and only needs the keyboard.
-                guard let textView = self.textController?.textView else { return }
-                textView.window?.makeFirstResponder(textView)
-                textView.insertText(characters, replacementRange: textView.selectedRange())
-                return
-            }
-            self.viewMode = .source
-            // Once the editor is back in the card, type the character there: the
-            // editor of the pane the preview was in.
-            DispatchQueue.main.async {
-                guard let textView = self.textController?.textView else { return }
-                textView.insertText(characters, replacementRange: textView.selectedRange())
-            }
+            guard let self, self.viewMode == .sideBySide, let textView = self.textController?.textView else { return }
+            textView.window?.makeFirstResponder(textView)
+            textView.insertText(characters, replacementRange: textView.selectedRange())
         }
+        preview.isAlone = { [weak self] in self?.viewMode == .preview }
+        preview.onLeave = { [weak self] place in self?.leavePage?(place) }
+        preview.onJump = { [weak self] in self?.jumpInPage?() }
+        preview.onReadingKey = { [weak self] key in self?.readingKey?(key) }
         return preview
     }
 
