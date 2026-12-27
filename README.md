@@ -7,6 +7,13 @@
 
 <p align="center">A lightweight, native macOS code editor and document viewer that you can drive entirely from the keyboard.</p>
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/window-dark.png">
+    <img alt="A project in Based: the file tree, a Swift file, and the README's preview with a table, code and a diagram beside it" src="assets/window-light.png" width="900">
+  </picture>
+</p>
+
 Open a folder, find files fast, edit with syntax highlighting, commit, and read Markdown, HTML, CSV, images, PDFs and
 video beside your code. Based (Basic Editor) is written in SwiftUI and AppKit: no Electron, no account.
 
@@ -20,13 +27,17 @@ Needs macOS 26 or later, on Apple silicon or Intel.
   color themes, each light and dark.
 - **Git:** stage, commit, branch, stash and resolve conflicts, with changes shown inline or side by side, history
   and line blame.
-- **Previews:** Markdown with highlighted code and Mermaid sequence diagrams, HTML with scripts off until you allow
-  them, and CSV as a table.
+- **Previews:** Markdown, alone or beside its text, with highlighted code and Mermaid sequence diagrams, HTML with
+  scripts off until you allow them, and CSV as a table.
 - **A terminal** under the editor, built on [libghostty](https://lib.ghostty.org), the terminal emulator inside
   Ghostty.
 - **Your keys:** Based, VS Code or Xcode shortcuts, or your own. Every command is in the command palette (⇧⌘P).
 - **Picks up where you left off:** tabs and unsaved edits come back, after a crash too.
 - **Settings as a file:** `~/.config/based/settings.toml`, which can live in your dotfiles.
+
+| Changes side by side | Text, preview and outline | A terminal under the editor |
+|---|---|---|
+| [![Source Control with a file's old and new text side by side](assets/git.png)](assets/git.png) | [![A Markdown file, its preview beside it and its headings in the outline](assets/outline.png)](assets/outline.png) | [![A Swift file with the terminal open under it](assets/terminal.png)](assets/terminal.png) |
 
 The [guide](GUIDE.md) has every feature, all the keyboard shortcuts and the command line.
 

@@ -429,19 +429,22 @@ private final class FileInfoModel {
         copiedID = nil
     }
 
+    /// The row the keys are on: the first one until they have moved, or when this file doesn't have the one they were on.
+    func selected(in buffer: EditorBuffer) -> Row? {
+        let rows = rows(for: buffer)
+        return rows.first { $0.id == selectedID } ?? rows.first
+    }
+
     func move(by offset: Int, in buffer: EditorBuffer) {
         let rows = rows(for: buffer)
         guard !rows.isEmpty else { return }
-        guard let index = rows.firstIndex(where: { $0.id == selectedID }) else {
-            selectedID = (offset > 0 ? rows.first : rows.last)?.id
-            return
-        }
+        let index = rows.firstIndex { $0.id == selectedID } ?? 0
         selectedID = rows[min(max(index + offset, 0), rows.count - 1)].id
     }
 
     /// Copies the selected value; `false` when there's none.
     func copySelected(in buffer: EditorBuffer) -> Bool {
-        guard let row = rows(for: buffer).first(where: { $0.id == selectedID }) else { return false }
+        guard let row = selected(in: buffer) else { return false }
         copy(row)
         return true
     }
@@ -542,6 +545,7 @@ private struct FileInfoView: View {
 
     var body: some View {
         let rows = model.rows(for: buffer)
+        let selected = hasKeyboard ? model.selected(in: buffer)?.id : nil
         ScrollViewReader { proxy in
             ScrollView {
                 // One grid, so that the values of all the sections line up.
@@ -550,7 +554,7 @@ private struct FileInfoView: View {
                         let rows = rows.filter { $0.section == section }
                         if !rows.isEmpty {
                             header(section, isFirst: section == "File")
-                            ForEach(rows) { line($0) }
+                            ForEach(rows) { line($0, isSelected: $0.id == selected) }
                         }
                     }
                 }
@@ -607,7 +611,7 @@ private struct FileInfoView: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    private func line(_ row: FileInfoModel.Row) -> some View {
+    private func line(_ row: FileInfoModel.Row, isSelected: Bool) -> some View {
         GridRow {
             Text(row.label)
                 .foregroundStyle(.secondary)
@@ -630,7 +634,7 @@ private struct FileInfoView: View {
             .padding(.horizontal, 4)
             .padding(.vertical, 2)
             .background(
-                hasKeyboard && model.selectedID == row.id ? AnyShapeStyle(.tint.opacity(0.3)) : AnyShapeStyle(.clear),
+                isSelected ? AnyShapeStyle(.tint.opacity(0.3)) : AnyShapeStyle(.clear),
                 in: .rect(cornerRadius: 5, style: .continuous)
             )
             .contextMenu {
@@ -639,7 +643,7 @@ private struct FileInfoView: View {
                     Button("Show in Finder") { Finder.reveal(buffer.url) }
                 }
             }
-            .accessibilityAddTraits(hasKeyboard && model.selectedID == row.id ? .isSelected : [])
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
             .id(row.id)
         }
     }
