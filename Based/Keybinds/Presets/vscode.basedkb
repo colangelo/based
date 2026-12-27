@@ -141,6 +141,33 @@
             ]
         },
         {
+            "id": "toggle_right_sidebar",
+            "title": "Toggle Right Sidebar",
+            "key": "b",
+            "mods": [
+                "opt",
+                "cmd"
+            ]
+        },
+        {
+            "id": "outline",
+            "title": "Outline",
+            "key": "o",
+            "mods": [
+                "opt",
+                "cmd"
+            ]
+        },
+        {
+            "id": "file_info",
+            "title": "File Info",
+            "key": "i",
+            "mods": [
+                "ctrl",
+                "cmd"
+            ]
+        },
+        {
             "id": "explorer",
             "title": "Explorer",
             "key": "e",
@@ -241,6 +268,16 @@
             "title": "Show or Hide Preview",
             "key": "v",
             "mods": [
+                "shift",
+                "cmd"
+            ]
+        },
+        {
+            "id": "toggle_side_by_side_preview",
+            "title": "Show or Hide Text and Preview Side by Side",
+            "key": "v",
+            "mods": [
+                "opt",
                 "shift",
                 "cmd"
             ]

@@ -212,7 +212,7 @@ final class EditorTextView: NSTextView {
 
     /// AppKit scrolls only until the range touches the line-number gutter that floats over the clip view's
     /// inset, so going back to column 1 from a sideways scroll left the line's padding, and the caret on it,
-    /// under the gutter (ac's screenshots, 0.8.0). Keep two characters clear of it, which at the start of a
+    /// under the gutter (seen in 0.8.0). Keep two characters clear of it, which at the start of a
     /// line means the left edge.
     private func keepClearOfGutter(_ location: Int) {
         guard let scrollView = enclosingScrollView, let window else { return }

@@ -119,7 +119,7 @@ struct ProjectSearchView: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .help(model.showsReplace ? "Hide Replace (Escape in the Replace field)"
+        .hint(model.showsReplace ? "Hide Replace (Escape in the Replace field)"
                                  : KeybindSettings.shared.help("Show Replace", for: .replaceInProject))
         .accessibilityLabel(model.showsReplace ? "Hide Replace" : "Show Replace")
     }
@@ -204,7 +204,7 @@ struct ProjectSearchView: View {
                     }
             }
             .buttonStyle(.plain)
-            .help(model.isCaseSensitive ? "Match Case: On" : "Match Case: Off")
+            .hint(model.isCaseSensitive ? "Match Case: On" : "Match Case: Off")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
@@ -222,7 +222,7 @@ struct ProjectSearchView: View {
                     .controlSize(.small)
                     .fixedSize()
                     .disabled(model.replaceAllRequest == nil)
-                    .help("Replace every match in the project (Return in the Replace field)")
+                    .hint("Replace every match in the project (Return in the Replace field)")
             }
         } else {
             status
@@ -342,6 +342,7 @@ private struct FileHeaderRow: View {
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .hint(isCollapsed ? "Show Matches" : "Hide Matches")
             FileIcon(url: file.url, width: EditorSettings.shared.sidebarIconWidth)
                 .padding(.trailing, 2)
             Text(file.url.lastPathComponent)
@@ -388,7 +389,7 @@ private struct ReplaceButton: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(isHovered ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
-        .help("\(title) (⌥↩)")
+        .hint("\(title) (⌥↩)")
         .accessibilityLabel(title)
     }
 }
@@ -406,7 +407,7 @@ private struct MatchRow: View {
                 .truncationMode(.tail)
                 // A point larger than the file names, as `.callout` is at the default size.
                 .font(.system(size: EditorSettings.shared.sidebarFontSize + 1))
-                .help("Line \(match.line)")
+                .hint("Line \(match.line)")
             if let replace {
                 Spacer(minLength: 4)
                 ReplaceButton(title: "Replace on Line \(match.line)", isHovered: isHovered, action: replace)

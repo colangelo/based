@@ -27,7 +27,7 @@ struct FindWidget: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
-            .help("Toggle Replace (⌥⌘F)")
+            .hint("Toggle Replace (⌥⌘F)")
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 4) {
@@ -143,7 +143,7 @@ struct FindWidget: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(isOn.wrappedValue ? Color.primary : .secondary)
-        .help(help)
+        .hint(help)
     }
 
     private func iconButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
@@ -155,6 +155,6 @@ struct FindWidget: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)
-        .help(help)
+        .hint(help)
     }
 }

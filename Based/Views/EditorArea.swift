@@ -31,7 +31,8 @@ struct EditorArea: View {
             workspace.editorAreaSize = size
         }
         .padding(.leading, workspace.isSidebarVisible ? 0 : WorkspaceLayout.cardInset)
-        .padding([.trailing, .bottom], WorkspaceLayout.cardInset)
+        .padding(.trailing, workspace.isRightSidebarVisible ? 0 : WorkspaceLayout.cardInset)
+        .padding(.bottom, WorkspaceLayout.cardInset)
         .frame(minWidth: WorkspaceLayout.editorMinWidth)
     }
 
@@ -176,7 +177,7 @@ private struct PanePlacement: ViewModifier, Animatable {
     /// Where the pane was when the modifier was made: the frame of a pane on its way out, which the layout no
     /// longer has. A pane in the layout takes its frame and edge from the environment instead: closing the
     /// other pane of a split (⌘W on its last tab) left the one that stayed at half the width until the window
-    /// was resized (ac, 0.19.2), its transition's modifier keeping the frame it had.
+    /// was resized (seen in 0.19.2), its transition's modifier keeping the frame it had.
     let storedFrame: CGRect
     let storedEdge: Edge?
     /// How much of its size the pane has: 0 before it's opened and once it's closed,
@@ -231,7 +232,8 @@ private struct EditorPane: View {
     let pane: PaneLayout.PaneID
     let workspace: WorkspaceModel
     /// Whether the pane is in the window's top corner on that side, where its tab
-    /// row has the traffic lights or the terminal's button for company.
+    /// row has the traffic lights, or the terminal's and the right sidebar's buttons,
+    /// for company while there's no sidebar on that side.
     let isTopLeading: Bool
     let isTopTrailing: Bool
     /// The pane at a point in the panes' space, for a tab dragged over another pane.
@@ -258,15 +260,15 @@ private struct EditorPane: View {
                     if workspace.showsPreview(buffer, in: pane), format == .html || format == .markdown {
                         PreviewPermissionsMenu(buffer: buffer, format: format)
                     }
-                    if format == .markdown, !workspace.showsPreview(buffer, in: pane) {
+                    if format == .markdown, workspace.viewMode(of: buffer, in: pane) != .preview {
                         WordWrapToggle()
                     }
                     PreviewModeToggle(buffer: buffer, format: format, workspace: workspace, pane: pane)
                 }
-                // Last, so it stays in place whatever the tab has beside it.
-                // A reader window has no terminal.
-                if isTopTrailing, !workspace.isReader {
-                    TerminalToggleButton(workspace: workspace)
+                // Room for the buttons in the window's corner, which are over the right
+                // sidebar while it's there.
+                if isTopTrailing, !workspace.isRightSidebarVisible {
+                    Color.clear.frame(width: WorkspaceLayout.trailingButtonsWidth(isReader: workspace.isReader))
                 }
             }
             .padding(.trailing, 4)
@@ -298,7 +300,7 @@ private struct EditorPane: View {
         guard let buffer else { return true }
         guard case .text = buffer.content else { return true }
         return workspace.showsChanges(buffer, in: pane) && buffer.changesPreview != nil
-            || workspace.showsPreview(buffer, in: pane) && buffer.preview != nil
+            || workspace.viewMode(of: buffer, in: pane) == .preview && buffer.preview != nil
     }
 
     private func card(_ buffer: EditorBuffer?) -> some View {
@@ -418,7 +420,7 @@ private struct EmptyPaneView: View {
             Text("Open a file to show it here, or drag a tab over from another pane.")
         } actions: {
             Button("Close Pane") { workspace.closePane(pane) }
-                .help(KeybindSettings.shared.help("Close Pane", for: .closePane))
+                .hint(KeybindSettings.shared.help("Close Pane", for: .closePane))
         }
     }
 }
@@ -538,6 +540,13 @@ private struct EditorTabBar: View {
                 if drag == nil, let active = workspace.activeTab(in: pane) {
                     proxy.scrollTo(active)
                 }
+            }
+            // A sidebar that comes or goes gives the bar its new width in one go, before the
+            // row is laid out in it, so the active tab is asked for again once it is.
+            .task(id: barWidth) {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled, drag == nil, let active = workspace.activeTab(in: pane) else { return }
+                withAnimation(.snappy) { proxy.scrollTo(active) }
             }
             .onChange(of: workspace.tabs(in: pane)) { _, tabs in
                 tabWidths = tabWidths.filter { tabs.contains($0.key) }
@@ -948,7 +957,7 @@ private struct EditorTab: View {
                 .lineLimit(1)
                 .strikethrough(isMissing)
                 .italic(isPassing)
-                .help(isMissing ? "Deleted from disk. Save to write it again."
+                .hint(isMissing ? "Deleted from disk. Save to write it again."
                     : isChangedOnDisk ? "Changed on disk since you started editing it."
                     : isPassing ? "The next file you go to with the arrow keys in the tree opens here. Click or edit this one to keep it." : "")
 
@@ -967,7 +976,7 @@ private struct EditorTab: View {
                     }
                     .buttonStyle(.plain)
                     .opacity(isActive || isHovering ? 1 : 0)
-                    .help("Close")
+                    .hint("Close")
                 }
             }
             .frame(width: 16, height: 16)
@@ -1042,11 +1051,19 @@ private struct BufferView: View {
         { [workspace, buffer, pane] in workspace.buffer(in: pane) === buffer }
     }
 
-    /// The same, for the preview and the changes, which only one of the panes
-    /// with the file open shows.
-    private var isAuxiliaryHost: () -> Bool {
+    /// The same, for the changes, which only one of the panes with the file open shows.
+    private var isChangesHost: () -> Bool {
         { [workspace, buffer, pane] in
             workspace.buffer(in: pane) === buffer && workspace.hostsAuxiliaryView(of: buffer, in: pane)
+        }
+    }
+
+    /// The same, for the preview, which has a host of its own in each `mode`. On a
+    /// switch between them the one on its way out is updated once more, after the new
+    /// one has the preview: it would take it back, and out of the window with it.
+    private func isPreviewHost(in mode: PreviewMode) -> () -> Bool {
+        { [workspace, buffer, pane] in
+            workspace.buffer(in: pane) === buffer && workspace.viewMode(of: buffer, in: pane) == mode
         }
     }
 
@@ -1056,7 +1073,7 @@ private struct BufferView: View {
 
     var body: some View {
         if workspace.showsChanges(buffer, in: pane), let changes = buffer.changesPreview {
-            GitDiffHost(preview: changes, isCurrent: isAuxiliaryHost)
+            GitDiffHost(preview: changes, isCurrent: isChangesHost)
         } else {
             content
         }
@@ -1072,42 +1089,50 @@ private struct BufferView: View {
     private var content: some View {
         switch buffer.content {
         case .text(let first):
-            if workspace.showsPreview(buffer, in: pane), let preview = buffer.preview {
-                PreviewHost(preview: preview, takesFocus: isFocused, isCurrent: isAuxiliaryHost)
+            let mode = workspace.viewMode(of: buffer, in: pane)
+            if mode == .preview, let preview = buffer.preview {
+                PreviewHost(preview: preview, takesFocus: isFocused, isCurrent: isPreviewHost(in: .preview))
             } else {
                 // The pane's own editor on the text, which other panes may show too.
                 let controller = buffer.editor(in: pane) ?? first
-                // The status bar floats over the text's bottom corner rather than
-                // taking a strip of the card, left of the minimap when it's shown.
-                VStack(spacing: 0) {
-                    if buffer.isChangedOnDisk {
-                        DiskChangeBar(buffer: buffer)
-                    }
-                    if workspace.isConflicted(buffer) {
-                        ConflictBar(buffer: buffer, workspace: workspace)
-                    }
-                    TextViewHost(
-                        controller: controller, takesFocus: isFocused, isCurrent: isCurrent,
-                        arrowCursorRect: isFocused ? statusBarFrame : .zero
-                    )
-                        .overlay(alignment: .topTrailing) {
-                            if controller.find.isVisible {
-                                FindWidget(model: controller.find)
-                                    .padding(.top, 6)
-                                    .padding(.trailing, textAreaInsets.trailing + 14)
-                            }
+                let preview = mode == .sideBySide ? buffer.preview : nil
+                SideBySideLayout(isSplit: preview != nil) {
+                    // The status bar floats over the text's bottom corner rather than
+                    // taking a strip of the card, left of the minimap when it's shown.
+                    VStack(spacing: 0) {
+                        if buffer.isChangedOnDisk {
+                            DiskChangeBar(buffer: buffer)
                         }
-                        .overlay(alignment: .bottomTrailing) {
-                            // Left of the minimap and the vertical scroll bar, above the horizontal one.
-                            if isFocused {
-                                StatusBar(buffer: buffer, workspace: workspace)
-                                    .onGeometryChange(for: CGRect.self) { $0.frame(in: Self.editorSpace) } action: { statusBarFrame = $0 }
-                                    .padding(4)
-                                    .padding(.trailing, textAreaInsets.trailing)
-                                    .padding(.bottom, textAreaInsets.bottom)
-                            }
+                        if workspace.isConflicted(buffer) {
+                            ConflictBar(buffer: buffer, workspace: workspace)
                         }
-                        .coordinateSpace(Self.editorSpace)
+                        TextViewHost(
+                            controller: controller, takesFocus: isFocused, isCurrent: isCurrent,
+                            arrowCursorRect: isFocused ? statusBarFrame : .zero
+                        )
+                            .overlay(alignment: .topTrailing) {
+                                if controller.find.isVisible {
+                                    FindWidget(model: controller.find)
+                                        .padding(.top, 6)
+                                        .padding(.trailing, textAreaInsets.trailing + 14)
+                                }
+                            }
+                            .overlay(alignment: .bottomTrailing) {
+                                // Left of the minimap and the vertical scroll bar, above the horizontal one.
+                                if isFocused {
+                                    StatusBar(buffer: buffer, workspace: workspace)
+                                        .onGeometryChange(for: CGRect.self) { $0.frame(in: Self.editorSpace) } action: { statusBarFrame = $0 }
+                                        .padding(4)
+                                        .padding(.trailing, textAreaInsets.trailing)
+                                        .padding(.bottom, textAreaInsets.bottom)
+                                }
+                            }
+                            .coordinateSpace(Self.editorSpace)
+                    }
+                } preview: {
+                    if let preview {
+                        SyncedPreview(preview: preview, controller: controller, isCurrent: isPreviewHost(in: .sideBySide))
+                    }
                 }
             }
         case .image(let file):
@@ -1156,9 +1181,9 @@ private struct DiskChangeBar: View {
                 .truncationMode(.tail)
             Spacer(minLength: 8)
             Button("Revert") { buffer.revertToDisk() }
-                .help("Discard your unsaved edits and show the file as it is on disk (⌘Z brings them back)")
+                .hint("Discard your unsaved edits and show the file as it is on disk (⌘Z brings them back)")
             Button("Keep My Edits") { buffer.keepEditsOverDisk() }
-                .help("Keep editing your version; saving writes it over the one on disk")
+                .hint("Keep editing your version; saving writes it over the one on disk")
         }
         .font(.caption)
         .controlSize(.small)
@@ -1189,14 +1214,14 @@ private struct ConflictBar: View {
                 Spacer(minLength: 8)
                 Button("Save and Stage") { workspace.markResolved(buffer) }
                     .disabled(!workspace.git.isIdle)
-                    .help("Tells git this file’s conflicts are settled")
+                    .hint("Tells git this file’s conflicts are settled")
             } else {
                 Text(count == 1 ? "1 conflict" : "\(count.formatted()) conflicts")
                 Button { buffer.showConflict(offsetBy: -1) } label: { Image(systemName: "chevron.up") }
-                    .help("Previous Conflict")
+                    .hint("Previous Conflict")
                     .accessibilityLabel("Previous Conflict")
                 Button { buffer.showConflict(offsetBy: 1) } label: { Image(systemName: "chevron.down") }
-                    .help("Next Conflict")
+                    .hint("Next Conflict")
                     .accessibilityLabel("Next Conflict")
                 Spacer(minLength: 8)
                 // In a rebase the sides are the other way round from a merge: above
@@ -1205,15 +1230,15 @@ private struct ConflictBar: View {
                 // name the side that isn't theirs, so the buttons say whose each is.
                 let isRebase = workspace.git.snapshot?.pending?.kind == .rebase
                 Button(isRebase ? "Accept Upstream" : "Accept Current") { buffer.resolveConflict(taking: .current) }
-                    .help(isRebase
+                    .hint(isRebase
                         ? "Keep the text above the ======= line: the commit you’re rebasing onto"
                         : "Keep the text above the ======= line: what the current branch has")
                 Button(isRebase ? "Accept My Commit" : "Accept Incoming") { buffer.resolveConflict(taking: .incoming) }
-                    .help(isRebase
+                    .hint(isRebase
                         ? "Keep the text below the ======= line: your own commit, being applied again"
                         : "Keep the text below the ======= line: what is being merged in")
                 Button("Accept Both") { buffer.resolveConflict(taking: .both) }
-                    .help("Keep both, the text above the ======= line first")
+                    .hint("Keep both, the text above the ======= line first")
             }
         }
         .font(.caption)
@@ -1264,7 +1289,7 @@ private struct StatusBar: View {
                         .frame(maxWidth: 160)
                 }
                 .buttonStyle(.plain)
-                .help((branch.name.map { "\($0) · " } ?? "") + KeybindSettings.shared.help("Source Control", for: .sourceControl))
+                .hint((branch.name.map { "\($0) · " } ?? "") + KeybindSettings.shared.help("Source Control", for: .sourceControl))
                 .accessibilityLabel("Branch: \(branch.name ?? "Detached")")
             }
             Button(action: workspace.showGoToLine) {
@@ -1272,7 +1297,7 @@ private struct StatusBar: View {
                     .fixedSize()
             }
             .buttonStyle(.plain)
-            .help("\(position) · " + KeybindSettings.shared.help("Go to Line", for: .goToLine))
+            .hint("\(position) · " + KeybindSettings.shared.help("Go to Line", for: .goToLine))
             if detail == .full, EditorSettings.shared.showsLineBlame, workspace.git.isRepository, !buffer.isUntitled {
                 blame
             }
@@ -1281,20 +1306,20 @@ private struct StatusBar: View {
             if detail != .position {
                 Text(buffer.indentation.usesTabs ? "Tabs" : "Spaces: \(buffer.indentation.width)")
                     .fixedSize()
-                    .help(buffer.indentation.usesTabs ? "Indented with tabs" : "Indented with \(buffer.indentation.width) spaces")
+                    .hint(buffer.indentation.usesTabs ? "Indented with tabs" : "Indented with \(buffer.indentation.width) spaces")
             }
             if detail == .full {
                 Text(buffer.encodingName)
                     .fixedSize()
-                    .help("Encoding: \(buffer.encodingName)")
+                    .hint("Encoding: \(buffer.encodingName)")
                 Text(buffer.lineEndingName)
                     .fixedSize()
-                    .help("Line endings: \(buffer.lineEndingName)")
+                    .hint("Line endings: \(buffer.lineEndingName)")
             }
             if detail != .position {
                 Text(buffer.language?.displayName ?? "Plain Text")
                     .fixedSize()
-                    .help("Language: \(buffer.language?.displayName ?? "Plain Text")")
+                    .hint("Language: \(buffer.language?.displayName ?? "Plain Text")")
             }
             // Last, and at every width: where a new pane is asked for with the pointer.
             HStack(spacing: 2) {
@@ -1330,7 +1355,7 @@ private struct StatusBar: View {
         }
         // Lit under the pointer, like the buttons over the file tree.
         .buttonStyle(.statusBarIcon)
-        .help(KeybindSettings.shared.help(title, for: command))
+        .hint(KeybindSettings.shared.help(title, for: command))
         .accessibilityLabel(title)
     }
 
@@ -1355,7 +1380,7 @@ private struct StatusBar: View {
             .frame(maxWidth: 200)
         }
         .buttonStyle(.plain)
-        .help(line.map { $0.isUncommitted ? "This line has changed since the last commit" : "\($0.author), \($0.date.formatted(date: .abbreviated, time: .shortened)) · \($0.hash.prefix(7)) · \($0.summary)" } ?? "Show File History")
+        .hint(line.map { $0.isUncommitted ? "This line has changed since the last commit" : "\($0.author), \($0.date.formatted(date: .abbreviated, time: .shortened)) · \($0.hash.prefix(7)) · \($0.summary)" } ?? "Show File History")
         .accessibilityLabel("Blame")
         .task(id: BlameKey(
             url: buffer.url, head: workspace.git.snapshot?.branch.head, isDirty: buffer.isDirty,
@@ -1385,8 +1410,8 @@ private struct StatusBar: View {
 // MARK: - Preview
 
 /// The preview of a Markdown, CSV or HTML tab: one eye that's on (primary, on a soft fill) while the
-/// preview shows, like the changes' side-by-side toggle, rather than a Source / Preview pair (ac, 2026-11-24).
-/// Its tooltip says what a click shows.
+/// preview shows alone, rather than a Source / Preview pair, and for Markdown a second button for the text and the
+/// preview together, on while they are. Each button's tooltip says what a click shows.
 private struct PreviewModeToggle: View {
     let buffer: EditorBuffer
     let format: PreviewFormat
@@ -1395,30 +1420,127 @@ private struct PreviewModeToggle: View {
 
     var body: some View {
         // What this pane shows: the preview may be in another pane with the file open.
-        let isShowingPreview = workspace.showsPreview(buffer, in: pane)
-        Button {
-            workspace.setShowingPreview(!isShowingPreview, of: buffer, in: pane)
-        } label: {
-            Image(systemName: "eye")
-                .frame(width: 26, height: 22)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.borderless)
-        .foregroundStyle(isShowingPreview ? .primary : .secondary)
-        .background {
-            if isShowingPreview {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(.primary.opacity(0.08))
+        let mode = workspace.viewMode(of: buffer, in: pane)
+        HStack(spacing: 2) {
+            option(.preview, "eye", "Show Preview", "Preview", .togglePreview, isOn: mode == .preview)
+            if format.allowsSideBySide {
+                option(
+                    .sideBySide, EditorSettings.shared.stacksSideBySidePreview ? "rectangle.split.1x2" : "rectangle.split.2x1",
+                    "Show \(format.sourceName) and Preview", "Text and Preview Side by Side", .toggleSideBySidePreview,
+                    isOn: mode == .sideBySide
+                )
             }
         }
-        .help(KeybindSettings.shared.help(isShowingPreview ? "Show \(format.sourceName)" : "Show Preview", for: .togglePreview))
-        .accessibilityLabel("Preview")
-        .accessibilityAddTraits(isShowingPreview ? .isSelected : [])
+    }
+
+    private func option(
+        _ mode: PreviewMode, _ symbol: String, _ title: String, _ label: String, _ command: ConfigKeyCommand, isOn: Bool
+    ) -> some View {
+        Button {
+            workspace.setViewMode(isOn ? .source : mode, of: buffer, in: pane)
+        } label: {
+            Image(systemName: symbol)
+        }
+        .buttonStyle(.titleBarIcon(isOn: isOn))
+        .foregroundStyle(isOn ? .primary : .secondary)
+        .hint(KeybindSettings.shared.help(isOn ? "Show \(format.sourceName)" : title, for: command))
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+/// A file's text with its preview to the right of it or under it, as chosen in
+/// Settings, and a line between them that resizes the two. Without a preview the text
+/// has all the room, in the same view, so it isn't taken out of the window and put back.
+private struct SideBySideLayout<Editor: View, Preview: View>: View {
+    let isSplit: Bool
+    @ViewBuilder let editor: Editor
+    @ViewBuilder let preview: Preview
+
+    /// The editor's share of the room.
+    @AppStorage("sideBySideEditorFraction") private var fraction = 0.5
+    @State private var dragStartFraction: Double?
+
+    private static var fractionRange: ClosedRange<Double> { 0.2...0.8 }
+    /// The strip between the two that resizes them, with the line down its middle.
+    private static var dividerWidth: CGFloat { 9 }
+
+    var body: some View {
+        let isStacked = EditorSettings.shared.stacksSideBySidePreview
+        GeometryReader { proxy in
+            let size = proxy.size
+            let span = max((isStacked ? size.height : size.width) - Self.dividerWidth, 0)
+            let share = min(max(fraction, Self.fractionRange.lowerBound), Self.fractionRange.upperBound)
+            let length = (span * share).rounded()
+            ZStack(alignment: .topLeading) {
+                editor
+                    .frame(
+                        width: isSplit && !isStacked ? length : size.width,
+                        height: isSplit && isStacked ? length : size.height
+                    )
+                    // The line numbers are drawn past the editor's lower edge.
+                    .clipped()
+                if isSplit {
+                    divider(isStacked: isStacked, span: span, share: share)
+                        .offset(x: isStacked ? 0 : length, y: isStacked ? length : 0)
+                    preview
+                        .frame(
+                            width: isStacked ? size.width : span - length,
+                            height: isStacked ? span - length : size.height
+                        )
+                        .offset(
+                            x: isStacked ? 0 : length + Self.dividerWidth,
+                            y: isStacked ? length + Self.dividerWidth : 0
+                        )
+                }
+            }
+        }
+    }
+
+    /// A double click evens the two out, as between panes.
+    private func divider(isStacked: Bool, span: CGFloat, share: Double) -> some View {
+        Rectangle()
+            .fill(.separator)
+            .frame(width: isStacked ? nil : 1, height: isStacked ? 1 : nil)
+            .frame(maxWidth: isStacked ? .infinity : nil, maxHeight: isStacked ? nil : .infinity)
+            .frame(width: isStacked ? nil : Self.dividerWidth, height: isStacked ? Self.dividerWidth : nil)
+            .contentShape(.rect)
+            .pointerStyle(.frameResize(position: isStacked ? .top : .trailing))
+            .onTapGesture(count: 2) { fraction = 0.5 }
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { value in
+                        let start = dragStartFraction ?? share
+                        dragStartFraction = start
+                        guard span > 0 else { return }
+                        let travel = isStacked ? value.translation.height : value.translation.width
+                        fraction = min(max(start + Double(travel / span), Self.fractionRange.lowerBound), Self.fractionRange.upperBound)
+                    }
+                    .onEnded { _ in dragStartFraction = nil }
+            )
+    }
+}
+
+/// The preview beside the text it's of, the two scrolling together. The keyboard
+/// stays with the text.
+private struct SyncedPreview: View {
+    let preview: DocumentPreview
+    let controller: TextController
+    let isCurrent: () -> Bool
+
+    @State private var scrollSync = PreviewScrollSync()
+
+    var body: some View {
+        PreviewHost(preview: preview, takesFocus: false, isCurrent: isCurrent)
+            .onChange(of: [ObjectIdentifier(preview), ObjectIdentifier(controller)], initial: true) {
+                scrollSync.connect(controller, to: preview)
+            }
+            .onDisappear { scrollSync.disconnect() }
     }
 }
 
 /// Word wrap beside the preview's eye of a Markdown tab, while its source shows: prose reads better wrapped, code
-/// often doesn't (ac, 2026-12-14). The same setting as View › Word Wrap, for every editor; on like the eye when on.
+/// often doesn't. The same setting as View › Word Wrap, for every editor; on like the eye when on.
 private struct WordWrapToggle: View {
     @Bindable private var settings = EditorSettings.shared
 
@@ -1427,18 +1549,10 @@ private struct WordWrapToggle: View {
             settings.wrapsLines.toggle()
         } label: {
             Image(systemName: "arrow.turn.down.left")
-                .frame(width: 26, height: 22)
-                .contentShape(.rect)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.titleBarIcon(isOn: settings.wrapsLines))
         .foregroundStyle(settings.wrapsLines ? .primary : .secondary)
-        .background {
-            if settings.wrapsLines {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(.primary.opacity(0.08))
-            }
-        }
-        .help(KeybindSettings.shared.help(settings.wrapsLines ? "Turn Word Wrap Off" : "Turn Word Wrap On", for: .toggleWordWrap))
+        .hint(KeybindSettings.shared.help(settings.wrapsLines ? "Turn Word Wrap Off" : "Turn Word Wrap On", for: .toggleWordWrap))
         .accessibilityLabel("Word Wrap")
         .accessibilityAddTraits(settings.wrapsLines ? .isSelected : [])
     }
@@ -1454,15 +1568,13 @@ private struct ReadingMenu: View {
             ReadingMenuContent(choices: $style.choices)
         } label: {
             Image(systemName: "textformat.size")
-                .frame(width: 26, height: 22)
-                .contentShape(.rect)
         }
         .menuStyle(.button)
-        .buttonStyle(.borderless)
+        .buttonStyle(.titleBarIcon)
         .menuIndicator(.hidden)
         .fixedSize()
         .foregroundStyle(.secondary)
-        .help("Reading in this window: theme, font, size and width")
+        .hint("Reading in this window: theme, font, size and width")
         .accessibilityLabel("Reading")
     }
 }
@@ -1486,15 +1598,13 @@ private struct PreviewPermissionsMenu: View {
             Toggle("Load Remote Content", isOn: Binding(get: { buffer.loadsRemoteContent }, set: { buffer.setLoadsRemoteContent($0) }))
         } label: {
             Image(systemName: isRestricted ? "checkmark.shield.fill" : "shield")
-                .frame(width: 26, height: 22)
-                .contentShape(.rect)
         }
         .menuStyle(.button)
-        .buttonStyle(.borderless)
+        .buttonStyle(.titleBarIcon)
         .menuIndicator(.hidden)
         .fixedSize()
         .foregroundStyle(.secondary)
-        .help(isRestricted ? "Scripts or remote content are blocked for this file" : "Scripts and remote content are allowed for this file")
+        .hint(isRestricted ? "Scripts or remote content are blocked for this file" : "Scripts and remote content are allowed for this file")
     }
 }
 
@@ -1515,14 +1625,14 @@ private struct ChangesToggle: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .help(buffer.shownComparison == .staged ? "Showing what is staged in this file" : "Showing what isn’t staged in this file")
+                    .hint(buffer.shownComparison == .staged ? "Showing what is staged in this file" : "Showing what isn’t staged in this file")
             }
             if isShowingChanges, let commit = buffer.shownCommit {
                 Text(commit.shortHash)
                     .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .help("Showing what “\(commit.subject)” changed in this file")
+                    .hint("Showing what “\(commit.subject)” changed in this file")
             }
             if isShowingChanges {
                 let settings = EditorSettings.shared
@@ -1530,34 +1640,18 @@ private struct ChangesToggle: View {
                     settings.showsChangesSideBySide.toggle()
                 } label: {
                     Image(systemName: "rectangle.split.2x1")
-                        .frame(width: 26, height: 22)
-                        .contentShape(.rect)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.titleBarIcon(isOn: settings.showsChangesSideBySide))
                 .foregroundStyle(settings.showsChangesSideBySide ? .primary : .secondary)
-                .background {
-                    if settings.showsChangesSideBySide {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(.primary.opacity(0.08))
-                    }
-                }
-                .help(settings.showsChangesSideBySide ? "Show Changes in One Column" : "Show Changes Side by Side")
+                .hint(settings.showsChangesSideBySide ? "Show Changes in One Column" : "Show Changes Side by Side")
                 .accessibilityLabel("Side by Side")
             }
             Button(action: workspace.toggleChanges) {
                 Image(systemName: "plus.forwardslash.minus")
-                    .frame(width: 26, height: 22)
-                    .contentShape(.rect)
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.titleBarIcon(isOn: isShowingChanges))
             .foregroundStyle(isShowingChanges ? .primary : .secondary)
-            .background {
-                if isShowingChanges {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(.primary.opacity(0.08))
-                }
-            }
-            .help(isShowingChanges ? "Hide Changes" : "Show Changes")
+            .hint(isShowingChanges ? "Hide Changes" : "Show Changes")
             .accessibilityLabel("Changes")
         }
     }

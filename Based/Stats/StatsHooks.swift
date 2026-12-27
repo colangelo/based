@@ -47,7 +47,7 @@ struct StatsInfoButton: View {
             Image(systemName: "info.circle")
         }
         .buttonStyle(.plain)
-        .help("File and Project Statistics")
+        .hint("File and Project Statistics")
         .accessibilityLabel("File and Project Statistics")
         .popover(isPresented: Binding(
             get: { state.openWorkspace == id },

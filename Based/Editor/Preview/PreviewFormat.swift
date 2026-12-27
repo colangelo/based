@@ -39,6 +39,12 @@ nonisolated enum PreviewFormat: Sendable {
         self == .csv || self == .tsv
     }
 
+    /// Whether the preview can be shown beside the source, the two scrolling together:
+    /// for a text read from top to bottom, whose preview knows its source lines.
+    var allowsSideBySide: Bool {
+        self == .markdown
+    }
+
     /// The body of the preview page for the file's `text`. An HTML file is its own
     /// page, shown as it is.
     func html(for text: String) async -> String {

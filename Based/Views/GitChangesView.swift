@@ -81,7 +81,7 @@ struct GitChangesView: View {
                 }
                 .glassButtonStyle()
                 .disabled(git.activity != nil)
-                .help("Put the files back as they were before the \(pending.kind.command)")
+                .hint("Put the files back as they were before the \(pending.kind.command)")
                 Button {
                     git.continuePending()
                 } label: {
@@ -95,7 +95,7 @@ struct GitChangesView: View {
                 }
                 .glassButtonStyle(prominent: true)
                 .disabled(!git.canContinuePending)
-                .help(snapshot.allConflicts > 0 ? "Settle and stage the conflicts first" : "Go on with the \(pending.kind.command)")
+                .hint(snapshot.allConflicts > 0 ? "Settle and stage the conflicts first" : "Go on with the \(pending.kind.command)")
             }
             .controlSize(.small)
         }
@@ -177,7 +177,7 @@ struct GitChangesView: View {
                 }
                 .glassButtonStyle(prominent: true)
                 .disabled(!git.canCommit)
-                .help(
+                .hint(
                     snapshot.allConflicts > 0 ? "Settle the conflicts and stage those files first"
                         : snapshot.pending?.kind == .rebase ? "Continue the rebase: it commits this step with its own message"
                         : commitsAll ? "Stage every change and commit (⌘↩)" : "Commit the staged changes (⌘↩)"
@@ -191,7 +191,7 @@ struct GitChangesView: View {
                 }
                 .glassButtonStyle()
                 .disabled(!git.canStash)
-                .help("Stash Changes…")
+                .hint("Stash Changes…")
                 .accessibilityLabel("Stash Changes")
                 .alert("Stash Changes", isPresented: $isNamingStash) {
                     TextField("Message (optional)", text: $stashMessage)
@@ -212,7 +212,7 @@ struct GitChangesView: View {
                 .menuIndicator(.hidden)
                 .glassButtonStyle()
                 .fixedSize()
-                .help("Amend adds what’s staged to the last commit, with the message here if there is one. Undo takes the last commit back and keeps its changes staged.")
+                .hint("Amend adds what’s staged to the last commit, with the message here if there is one. Undo takes the last commit back and keeps its changes staged.")
                 .accessibilityLabel("More Commit Actions")
             }
             notes(snapshot)
@@ -288,7 +288,7 @@ struct GitChangesView: View {
                         .font(.caption)
                         .foregroundStyle(.tint)
                         .disabled(!git.canCancel)
-                        .help(KeybindSettings.shared.help("Stop what git is doing", for: .cancelGitOperation))
+                        .hint(KeybindSettings.shared.help("Stop what git is doing", for: .cancelGitOperation))
                 }
                 // Why Fetch, Pull and Push are waiting, when nobody pressed anything.
                 if git.isFetchingQuietly {
@@ -298,7 +298,7 @@ struct GitChangesView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    .help("Checking the remote for new commits, as Based does every few minutes. Fetch, Pull and Push stop it and go on.")
+                    .hint("Checking the remote for new commits, as Based does every few minutes. Fetch, Pull and Push stop it and go on.")
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel("Fetching in the background")
                 }
@@ -353,7 +353,7 @@ struct GitChangesView: View {
         }
         .buttonStyle(.plain)
         .disabled(git.activity != nil || git.isConfirming)
-        .help((branch.upstream.map { "Tracks \($0). " } ?? "") + "Click to switch branches.")
+        .hint((branch.upstream.map { "Tracks \($0). " } ?? "") + "Click to switch branches.")
         .accessibilityLabel("Branch: \(branch.name ?? "Detached HEAD")")
         .popover(isPresented: $git.isPickingBranch, arrowEdge: .bottom) {
             GitBranchPicker(workspace: workspace, snapshot: snapshot, dismiss: { git.isPickingBranch = false }) { name in
@@ -392,7 +392,7 @@ struct GitChangesView: View {
         .glassButtonStyle()
         .controlSize(.small)
         .disabled(!isEnabled)
-        .help(help)
+        .hint(help)
     }
 
     // MARK: Files
@@ -600,7 +600,7 @@ private struct GitSectionHeader: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(isBusy)
-                .help(action.name)
+                .hint(action.name)
                 .accessibilityLabel(action.name)
             }
         }
@@ -663,7 +663,7 @@ private struct GitChangeRow: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(isHovered ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
                 .disabled(isBusy)
-                .help(discardAction)
+                .hint(discardAction)
                 .accessibilityLabel("\(discardAction): \(url.lastPathComponent)")
             }
             Button(action: toggleStaged) {
@@ -675,7 +675,7 @@ private struct GitChangeRow: View {
             .buttonStyle(.plain)
             .foregroundStyle(isHovered ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
             .disabled(isBusy)
-            .help(stagingAction)
+            .hint(stagingAction)
             .accessibilityLabel("\(stagingAction): \(url.lastPathComponent)")
             GitStatusLetter(status: change.status)
         }
@@ -728,7 +728,7 @@ struct GitStatusLetter: View {
             .font(.system(size: EditorSettings.shared.sidebarFontSize - 1, weight: .semibold, design: .rounded))
             .foregroundStyle(status.color)
             .frame(minWidth: 12)
-            .help(status.label)
+            .hint(status.label)
             .accessibilityLabel(status.label)
     }
 }

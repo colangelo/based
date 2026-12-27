@@ -605,7 +605,7 @@ nonisolated enum Git {
 
     /// Put before every command. A folder's own `.git/config` is not trusted to run programs: Based runs git in any
     /// folder it opens, including one another process asked it to open, and `core.fsmonitor` would run a command on
-    /// the first `status`; the `ext::` transport runs one on a fetch (ac/security#79).
+    /// the first `status`; the `ext::` transport runs one on a fetch.
     static let hardening = [
         "-c", "core.fsmonitor=false", "-c", "protocol.ext.allow=never",
         // A submodule's own config is gated too (`configFiles`); not going into submodules is a second layer.
@@ -628,7 +628,7 @@ nonisolated enum Git {
 
     /// Why Based runs no git in `folder`, or nil when it may: the repository's own config sets something git would
     /// run as a program (a clean filter re-hashing a file on `status`, a hooks folder, an include that could add one).
-    /// `-c` can't switch all of those off, so such a folder gets no git at all (ac/security#79). Read without running
+    /// `-c` can't switch all of those off, so such a folder gets no git at all. Read without running
     /// anything: `git config --file` follows no includes. The user's own (global, system) config is theirs and is
     /// not looked at.
     static func untrustedReason(for folder: URL) -> String? {

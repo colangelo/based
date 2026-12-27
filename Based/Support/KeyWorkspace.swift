@@ -86,11 +86,24 @@ final class KeyWorkspace: ObservableObject {
             case _ where runs(.toggleSidebar):
                 guard event.window === workspace.window else { return event }
                 workspace.toggleSidebar()
+            // Likewise the right sidebar's.
+            case _ where runs(.toggleRightSidebar):
+                guard event.window === workspace.window else { return event }
+                workspace.toggleRightSidebar()
+            case _ where runs(.outline):
+                guard event.window === workspace.window else { return event }
+                workspace.toggleRightSidebar(.outline)
+            case _ where runs(.fileInfo):
+                guard event.window === workspace.window else { return event }
+                workspace.toggleRightSidebar(.info)
             // The rest are here as well as in the menus because menu items bound to ⇧⌘ + a letter didn't
             // reliably win over the plain ⌘ + letter items (⇧⌘V lost to Paste, ⇧⌘F to Find).
             case _ where runs(.togglePreview):
                 guard workspace.activeBuffer?.previewFormat != nil else { return event }
                 workspace.togglePreview()
+            case _ where runs(.toggleSideBySidePreview):
+                guard workspace.activeBuffer?.previewFormat?.allowsSideBySide == true else { return event }
+                workspace.toggleSideBySidePreview()
             case _ where runs(.findInProject):
                 workspace.showSearch()
             case _ where runs(.replaceInProject):
@@ -113,7 +126,7 @@ final class KeyWorkspace: ObservableObject {
                 workspace.requestSidebarFocus(.tree)
             // The panes' commands here too: a menu item with Shift can lose its key to one without (⇧⌘D to ⌘D).
             case _ where runs(.splitRight):
-                // In the file tree ⌘D stays Duplicate, though Split Right has it too (ac's choice, 2026-11-24):
+                // In the file tree ⌘D stays Duplicate, though Split Right has it too (a choice):
                 // done here, since the menu would otherwise take the key before the tree sees it.
                 if workspace.isTreeFocused, keybinds.isSameKeystroke(pressed, Self.duplicateInTree) {
                     if workspace.treeEdit == nil, let url = workspace.selection { workspace.duplicate(url) }

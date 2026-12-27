@@ -91,7 +91,7 @@ final class CometOverlay {
         guard moved else {
             // Not a move: a layout or a scroll. It sets the place only when there is none to keep: the text view
             // lays out between the caret moving and the move being reported, so taking its place here made the
-            // move start where it ended, and no comet ever drew (ac's video, 0.19.0). The place is kept in the
+            // move start where it ended, and no comet ever drew (seen in 0.19.0). The place is kept in the
             // view's own coordinates, so a scroll moves it with the text anyway.
             if previous == nil { last = Place(view: view, rect: rect) }
             return
@@ -101,7 +101,7 @@ final class CometOverlay {
         guard Self.isEnabled, let window, window.isKeyWindow else { return }
         // One streak for everything one event does: a click in another pane first gives it the keyboard, with its
         // caret where it was, then moves the caret. Drawn at once, that was two streaks, one to the pane's old
-        // caret and on from there (ac's video, 0.19.1). The streak waits a turn, from where the first move
+        // caret and on from there (seen in 0.19.1). The streak waits a turn, from where the first move
         // started to where the last one ends.
         if pending != nil {
             pending?.color = color
@@ -111,7 +111,7 @@ final class CometOverlay {
         guard let previous else { return Self.log.notice("comet: no place before this one") }
         // A click in another view gives it the keyboard first, then puts its caret where the click landed from
         // inside the text view's own mouse tracking, which runs after the next turn: the streak waited a turn
-        // and went to the view's old caret, and a second one on from there (ac's video, 0.20.0). It waits for
+        // and went to the view's old caret, and a second one on from there (seen in 0.20.0). It waits for
         // the caret to land, or the button to come up.
         let isClickIntoView = previousView !== view && NSEvent.pressedMouseButtons & 1 != 0
         pending = Pending(from: previous, color: color, isLanded: !isClickIntoView)

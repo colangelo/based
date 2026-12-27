@@ -8,7 +8,7 @@ enum CursorGeometry {
     /// The caret's place: the box of its font on its line (ascender to descender, on the baseline), with the
     /// caret's x as `minX`, in the text view's coordinates, and the width of the character after it. The box,
     /// not the line: the editor's lines have room above the letters (line spacing), which made a block taller
-    /// than a letter, and taller than the one in Settings (ac, 0.19.3).
+    /// than a letter, and taller than the one in Settings (seen in 0.19.3).
     struct Caret: Equatable {
         var line: CGRect
         var advance: CGFloat

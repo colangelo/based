@@ -44,7 +44,7 @@ struct NoFolderSidebar: View {
                     workspace.focusEditor()
                     return .handled
                 }
-                .help("Open a folder in this window, with its tabs")
+                .hint("Open a folder in this window, with its tabs")
                 Text("Or save the file (⌘S) into a folder: the window opens that folder.")
                     .font(.callout)
                     .foregroundStyle(.secondary)

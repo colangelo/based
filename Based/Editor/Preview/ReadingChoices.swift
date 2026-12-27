@@ -1,7 +1,6 @@
 import Foundation
 
-/// The Markdown preview's reading controls, copied from the pages look (ac/planner
-/// `prototypes/pages-upgrade/ref/host_step.py`, #124): theme, font, size and page width.
+/// The Markdown preview's reading controls (#124): theme, font, size and page width.
 protocol ReadingChoice: RawRepresentable, CaseIterable, Identifiable, Hashable where RawValue == String {
     var title: String { get }
 }
@@ -54,6 +53,32 @@ enum ReadingWidth: String, ReadingChoice {
     }
 }
 
+/// What a tab shows of a file that has a preview: its text, the preview, or (Markdown) the two together.
+enum PreviewMode: String, CaseIterable {
+    case source, preview
+    case sideBySide = "side-by-side"
+
+    /// "Open Markdown As" in View › Reading.
+    var title: String {
+        switch self {
+        case .source: "Text"
+        case .preview: "Preview"
+        case .sideBySide: "Text and Preview Side by Side"
+        }
+    }
+
+    /// `preview.markdown` in settings.toml: a name, or true and false as before the two could be shown together.
+    init?(setting value: Any) {
+        if let isPreview = value as? Bool {
+            self = isPreview ? .preview : .source
+        } else if let name = value as? String, let mode = PreviewMode(rawValue: name) {
+            self = mode
+        } else {
+            return nil
+        }
+    }
+}
+
 /// One set of reading choices: a window's own, or the defaults a new window starts from (#124, ac 2026-12-19: per
 /// window; the Aa menu changes the window it is in, View › Reading the default for new windows).
 struct ReadingChoices: Equatable {
@@ -61,9 +86,8 @@ struct ReadingChoices: Equatable {
     var font: ReadingFont
     var size: ReadingSize
     var width: ReadingWidth
-    /// Markdown files open in their preview rather than their source. It changes how a file opens, not how a
-    /// preview looks.
-    var previewsMarkdown: Bool
+    /// What Markdown files open as. It changes how a file opens, not how a preview looks.
+    var markdownMode: PreviewMode
 
     /// The previews restyle only for a change they show: source or preview is not one.
     func looksDifferent(from other: ReadingChoices) -> Bool {
@@ -78,6 +102,8 @@ struct SavedReadingChoices: Codable, Equatable {
     var font: String?
     var size: String?
     var width: String?
+    var markdownMode: String?
+    /// Read, never written: what a version without the side-by-side view saved.
     var previewsMarkdown: Bool?
 
     init(_ choices: ReadingChoices) {
@@ -85,7 +111,7 @@ struct SavedReadingChoices: Codable, Equatable {
         font = choices.font.rawValue
         size = choices.size.rawValue
         width = choices.width.rawValue
-        previewsMarkdown = choices.previewsMarkdown
+        markdownMode = choices.markdownMode.rawValue
     }
 
     func choices(over defaults: ReadingChoices) -> ReadingChoices {
@@ -94,7 +120,8 @@ struct SavedReadingChoices: Codable, Equatable {
             font: font.flatMap(ReadingFont.init(rawValue:)) ?? defaults.font,
             size: size.flatMap(ReadingSize.init(rawValue:)) ?? defaults.size,
             width: width.flatMap(ReadingWidth.init(rawValue:)) ?? defaults.width,
-            previewsMarkdown: previewsMarkdown ?? defaults.previewsMarkdown
+            markdownMode: markdownMode.flatMap(PreviewMode.init(rawValue:))
+                ?? previewsMarkdown.map { $0 ? .preview : .source } ?? defaults.markdownMode
         )
     }
 }

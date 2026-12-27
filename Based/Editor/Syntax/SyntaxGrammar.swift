@@ -84,14 +84,17 @@ nonisolated struct SyntaxGrammar: SyntaxTokenizer, @unchecked Sendable {
         var tokens: [SyntaxToken] = []
 
         for rule in rules {
-            rule.regex.enumerateMatches(in: string, range: fullRange) { match, _, _ in
+            // `reportProgress`: a cancelled task gets out, even in the middle of one long match.
+            rule.regex.enumerateMatches(in: string, options: .reportProgress, range: fullRange) { match, _, stop in
+                if Task.isCancelled { stop.pointee = true }
                 guard let range = match?.range(at: rule.group), range.location != NSNotFound, range.length > 0 else { return }
                 tokens.append(SyntaxToken(range: range, kind: rule.kind))
             }
         }
 
         if let spanRegex {
-            spanRegex.enumerateMatches(in: string, range: fullRange) { match, _, _ in
+            spanRegex.enumerateMatches(in: string, options: .reportProgress, range: fullRange) { match, _, stop in
+                if Task.isCancelled { stop.pointee = true }
                 guard let match else { return }
                 for (index, kind) in spanKinds.enumerated() {
                     let range = match.range(at: index + 1)

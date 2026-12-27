@@ -6,7 +6,7 @@ import Foundation
 ///
 /// A hold lasts only as long as its pane or split is in the layout. A pane that closes still gets pointer
 /// events while it animates out; a hold taken then had nothing left to release it, and the window could not be
-/// moved again until Based was restarted (ac's video, 2026-11-24).
+/// moved again until Based was restarted.
 struct WindowHolds {
     enum Holder: Hashable {
         case tabs(PaneLayout.PaneID)

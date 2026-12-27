@@ -109,7 +109,7 @@ struct FileTreeView: View {
                 } label: {
                     Image(systemName: "rectangle.compress.vertical")
                 }
-                .help("Collapse Folders")
+                .hint("Collapse Folders")
             }
             if workspace.sidebarMode == .changes {
                 Button {
@@ -117,7 +117,7 @@ struct FileTreeView: View {
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
-                .help(KeybindSettings.shared.help("Refresh", for: .refreshExplorer))
+                .hint(KeybindSettings.shared.help("Refresh", for: .refreshExplorer))
             }
             if workspace.isInTowerRepository {
                 Button {
@@ -125,7 +125,7 @@ struct FileTreeView: View {
                 } label: {
                     Image(systemName: "arrow.up.forward.app")
                 }
-                .help(KeybindSettings.shared.help("Show in Tower", for: .showInTower))
+                .hint(KeybindSettings.shared.help("Show in Tower", for: .showInTower))
             }
         }
         .buttonStyle(.titleBarIcon)
@@ -139,7 +139,7 @@ struct FileTreeView: View {
             Image(systemName: symbol)
                 .foregroundStyle(isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
         }
-        .help(help)
+        .hint(help)
     }
 
     // MARK: Tree
@@ -442,7 +442,7 @@ private struct ProjectTitle: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .font(.headline)
-                .help(workspace.rootURL.path(percentEncoded: false))
+                .hint(workspace.rootURL.path(percentEncoded: false))
         }
         .onHover { hovering in
             if hovering, icon == nil {
@@ -638,7 +638,7 @@ private struct TreeFilterField: View {
                 Text(result.matchCount.formatted() + (result.isIndexLimited ? "+" : ""))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
-                    .help((result.matchCount == 1 ? "1 matching file" : "\(result.matchCount.formatted()) matching files")
+                    .hint((result.matchCount == 1 ? "1 matching file" : "\(result.matchCount.formatted()) matching files")
                           + (result.isIndexLimited ? " in the first \(ProjectFileIndex.maxFiles.formatted()) files" : ""))
             }
             if !workspace.treeFilter.isEmpty {
@@ -649,7 +649,7 @@ private struct TreeFilterField: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
-                .help("Clear Filter")
+                .hint("Clear Filter")
             }
         }
         .padding(.horizontal, 10)
@@ -875,12 +875,13 @@ private struct FileNodeRow: View {
                 Circle()
                     .fill(.primary.opacity(0.6))
                     .frame(width: 7, height: 7)
-                    .help("Unsaved changes")
+                    .hint("Unsaved changes")
             }
             gitBadge
         }
         .padding(.leading, Self.leadingPadding(depth: depth))
         .font(.system(size: EditorSettings.shared.sidebarFontSize))
+        // Not a hint, which would put a view in every row for the few that are links.
         .help(linkHelp)
         .tag(node.url)
         .listRowBackground(SelectionHighlight(isSelected: workspace.selection == node.url))
@@ -905,7 +906,7 @@ private struct FileNodeRow: View {
                 .fill(status.color)
                 .frame(width: 6, height: 6)
                 .frame(width: 12)
-                .help("Contains changed files")
+                .hint("Contains changed files")
                 .accessibilityLabel("Contains changed files")
         }
     }
@@ -929,6 +930,7 @@ private struct FileNodeRow: View {
             .buttonStyle(.plain)
             // The filter decides what's shown while it's on.
             .disabled(workspace.isFilteringTree)
+            .hint(isOpen ? "Collapse Folder" : "Expand Folder")
         } else {
             Color.clear.frame(width: 12, height: 16)
         }

@@ -19,7 +19,7 @@ struct AppCommands: Commands {
 
     /// "Show Markdown", "Show CSV" or "Show HTML" while the preview is up, to go back to the source.
     private var previewToggleTitle: String {
-        guard let workspace, let buffer = workspace.activeBuffer, workspace.showsPreview(buffer, in: workspace.focusedPane),
+        guard let workspace, let buffer = workspace.activeBuffer, workspace.viewMode(of: buffer, in: workspace.focusedPane) == .preview,
               let format = buffer.previewFormat else { return "Show Preview" }
         return "Show \(format.sourceName)"
     }
@@ -179,13 +179,27 @@ struct AppCommands: Commands {
             .keybindShortcut(for: .toggleSidebar, keybinds)
             .disabled(workspace == nil)
 
+            // Each shows the right sidebar with the keyboard in it, and from there hides it, so the titles are fixed.
+            // Also handled by KeyWorkspace.installKeyboardShortcuts().
+            Button("Right Sidebar") { workspace?.toggleRightSidebar() }
+                .keybindShortcut(for: .toggleRightSidebar, keybinds)
+                .disabled(workspace == nil)
+
+            Button("Outline") { workspace?.toggleRightSidebar(.outline) }
+                .keybindShortcut(for: .outline, keybinds)
+                .disabled(workspace == nil)
+
+            Button("File Info") { workspace?.toggleRightSidebar(.info) }
+                .keybindShortcut(for: .fileInfo, keybinds)
+                .disabled(workspace == nil)
+
             // ⇧⌘E, ⇧⌘F, ⌥⇧⌘F, ⇧⌘S, ⇧⌘T and ⇧⌘J are also handled by KeyWorkspace.installKeyboardShortcuts().
             Button("Explorer") { workspace?.focusExplorer() }
                 .keybindShortcut(for: .explorer, keybinds)
                 .disabled(workspace == nil)
 
             // Back to the file from the sidebar or a terminal, which stays open.
-            Button("Editor") { workspace?.focusEditor() }
+            Button("Editor") { workspace?.focusEditorOrPreview() }
                 .keybindShortcut(for: .focusEditor, keybinds)
                 // Any tab: a preview or a PDF takes the keyboard too (#15).
                 .disabled(workspace?.activeBuffer == nil)
@@ -238,6 +252,17 @@ struct AppCommands: Commands {
             }
             .keybindShortcut(for: .togglePreview, keybinds)
             .disabled(workspace?.activeBuffer?.previewFormat == nil)
+
+            // Likewise.
+            Toggle("Text and Preview Side by Side", isOn: Binding(
+                get: {
+                    guard let workspace, let buffer = workspace.activeBuffer else { return false }
+                    return workspace.viewMode(of: buffer, in: workspace.focusedPane) == .sideBySide
+                },
+                set: { _ in workspace?.toggleSideBySidePreview() }
+            ))
+            .keybindShortcut(for: .toggleSideBySidePreview, keybinds)
+            .disabled(workspace?.activeBuffer?.previewFormat?.allowsSideBySide != true)
 
             // The preview's shield, from the keyboard and the command palette (#15).
             previewPermissionCommands
@@ -417,7 +442,14 @@ struct AppCommands: Commands {
                 Divider()
                 ReadingMenuContent(choices: Bindable(settings).readingDefaults)
                 Divider()
-                Toggle("Open Markdown as Preview", isOn: Bindable(settings).previewsMarkdown)
+                Section("Open Markdown As") {
+                    ForEach(PreviewMode.allCases, id: \.self) { mode in
+                        Toggle(mode.title, isOn: Binding(
+                            get: { settings.markdownMode == mode },
+                            set: { if $0 { settings.markdownMode = mode } }
+                        ))
+                    }
+                }
             }
 
             Divider()

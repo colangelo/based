@@ -391,7 +391,15 @@ final class SettingsFile {
         choice("preview.font", "A new window's Markdown preview font.", EditorSettings.defaultReadingFont, \.readingFont),
         choice("preview.size", "A new window's Markdown preview text size; ⌘+ and ⌘− scale it with the editor's.", EditorSettings.defaultReadingSize, \.readingSize),
         choice("preview.width", "A new window's Markdown preview text column.", EditorSettings.defaultReadingWidth, \.readingWidth),
-        bool("preview.markdown", "A new window opens Markdown in its preview; each window then keeps its last choice.", false, \.previewsMarkdown),
+        Entry(key: "preview.markdown", help: "What a new window opens Markdown as; each window then keeps its last choice. One of \(PreviewMode.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ", ")).",
+              defaultValue: PreviewMode.source.rawValue, current: { settings.markdownMode.rawValue }) { value in
+            guard let mode = PreviewMode(setting: value) else { return false }
+            settings.markdownMode = mode
+            return true
+        },
+        bool("preview.stacked", "Show text and preview one above the other instead of side by side.", false, \.stacksSideBySidePreview),
+        bool("preview.wikilinksInCurrentTab", "Open a [[wikilink]] in place of the tab it is in instead of a new tab. A tab with unsaved edits is kept.", false, \.opensWikiLinksInCurrentTab),
+        bool("preview.wikilinksAsText", "Open a [[wikilink]] as text instead of a preview.", false, \.opensWikiLinksAsText),
 
         Entry(key: "window.colorStyle", help: "How a window shows its color: \(WindowColorStyle.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ", ")).",
               defaultValue: WindowColors.defaultStyle.rawValue, current: { WindowColors.shared.style.rawValue }) { value in

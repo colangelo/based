@@ -36,6 +36,10 @@ struct ProjectSession: Codable {
     var isSidebarVisible: Bool
     /// `nil` in sessions saved before each window kept its own width.
     var sidebarWidth: Double?
+    /// These three are `nil` in sessions saved before there was a right sidebar.
+    var isRightSidebarVisible: Bool?
+    var rightSidebarMode: String?
+    var rightSidebarWidth: Double?
     /// `nil` with a single pane, and in sessions saved before there were panes.
     var split: Split?
     var savedAt: Date

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// One window's reading choices, and whether its Markdown opens as a preview (#124: per window, ac 2026-12-19). A
+/// One window's reading choices, and what its Markdown opens as (#124: per window, ac 2026-12-19). A
 /// new window starts from the defaults in `EditorSettings` (View › Reading), a window the launch reopens from its
 /// own (`OpenWindowsStore`); the preview's Aa menu changes this window's.
 @Observable
@@ -21,9 +21,9 @@ final class ReadingStyle {
     var width: ReadingWidth { choices.width }
     /// The choice last made in this window. It changes how a file opens, not how a preview looks, so no preview
     /// restyles.
-    var previewsMarkdown: Bool {
-        get { choices.previewsMarkdown }
-        set { choices.previewsMarkdown = newValue }
+    var markdownMode: PreviewMode {
+        get { choices.markdownMode }
+        set { choices.markdownMode = newValue }
     }
 
     init(_ choices: ReadingChoices = EditorSettings.shared.readingDefaults) {
@@ -51,8 +51,8 @@ final class ReadingStyle {
         }
     }
 
-    /// Under a forced theme, which can differ from the window's: an opaque page in the pages neutrals
-    /// (ac/frontend `kit/tokens.css`) instead of the window's glass.
+    /// Under a forced theme, which can differ from the window's: an opaque page in neutral
+    /// colors instead of the window's glass.
     var themeCSS: String {
         switch theme {
         case .auto: ""

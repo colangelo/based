@@ -58,7 +58,12 @@ final class EditorSettings {
         static let readingFont = "readingFont"
         static let readingSize = "readingSize"
         static let readingWidth = "readingWidth"
+        static let markdownMode = "editorMarkdownViewMode"
+        /// Up to 0.28, when the choice was only between text and preview.
         static let previewsMarkdown = "editorPreviewsMarkdown"
+        static let stacksSideBySidePreview = "editorStacksSideBySidePreview"
+        static let opensWikiLinksInCurrentTab = "opensWikiLinksInCurrentTab"
+        static let opensWikiLinksAsText = "opensWikiLinksAsText"
     }
 
     /// Font size of the editor text; the line-number gutter scales with it.
@@ -407,7 +412,7 @@ final class EditorSettings {
 
     // MARK: Reading (the Markdown preview, #124)
 
-    /// What a new window's `ReadingStyle` starts from. ac's picks on the pages: rounded, large, wide; the theme
+    /// What a new window's `ReadingStyle` starts from. Rounded, large and wide; the theme
     /// follows the window.
     static let defaultReadingTheme = ReadingTheme.auto
     static let defaultReadingFont = ReadingFont.rounded
@@ -427,11 +432,36 @@ final class EditorSettings {
         didSet { storeReading(readingWidth, oldValue, Key.readingWidth, Self.defaultReadingWidth) }
     }
 
-    /// Whether a new window opens Markdown files in their preview rather than their source.
-    var previewsMarkdown: Bool {
+    /// The preview shown along with the text goes under it, not to its right.
+    var stacksSideBySidePreview: Bool {
         didSet {
-            guard previewsMarkdown != oldValue else { return }
-            store(previewsMarkdown, Key.previewsMarkdown, isDefault: !previewsMarkdown)
+            guard stacksSideBySidePreview != oldValue else { return }
+            store(stacksSideBySidePreview, Key.stacksSideBySidePreview, isDefault: !stacksSideBySidePreview)
+        }
+    }
+
+    /// A wikilink clicked in a preview opens in place of the tab it's in, not beside it as other links do.
+    var opensWikiLinksInCurrentTab: Bool {
+        didSet {
+            guard opensWikiLinksInCurrentTab != oldValue else { return }
+            store(opensWikiLinksInCurrentTab, Key.opensWikiLinksInCurrentTab, isDefault: !opensWikiLinksInCurrentTab)
+        }
+    }
+
+    /// A wikilink clicked in a preview opens as text, not shown as the file it's in.
+    var opensWikiLinksAsText: Bool {
+        didSet {
+            guard opensWikiLinksAsText != oldValue else { return }
+            store(opensWikiLinksAsText, Key.opensWikiLinksAsText, isDefault: !opensWikiLinksAsText)
+        }
+    }
+
+    /// What a new window opens Markdown files as: their text, their preview or both.
+    var markdownMode: PreviewMode {
+        didSet {
+            guard markdownMode != oldValue else { return }
+            store(markdownMode.rawValue, Key.markdownMode, isDefault: markdownMode == .source)
+            UserDefaults.standard.removeObject(forKey: Key.previewsMarkdown)
         }
     }
 
@@ -439,14 +469,14 @@ final class EditorSettings {
     var readingDefaults: ReadingChoices {
         get {
             ReadingChoices(theme: readingTheme, font: readingFont, size: readingSize, width: readingWidth,
-                           previewsMarkdown: previewsMarkdown)
+                           markdownMode: markdownMode)
         }
         set {
             readingTheme = newValue.theme
             readingFont = newValue.font
             readingSize = newValue.size
             readingWidth = newValue.width
-            previewsMarkdown = newValue.previewsMarkdown
+            markdownMode = newValue.markdownMode
         }
     }
 
@@ -499,7 +529,11 @@ final class EditorSettings {
         readingFont = defaults.string(forKey: Key.readingFont).flatMap(ReadingFont.init(rawValue:)) ?? Self.defaultReadingFont
         readingSize = defaults.string(forKey: Key.readingSize).flatMap(ReadingSize.init(rawValue:)) ?? Self.defaultReadingSize
         readingWidth = defaults.string(forKey: Key.readingWidth).flatMap(ReadingWidth.init(rawValue:)) ?? Self.defaultReadingWidth
-        previewsMarkdown = defaults.bool(forKey: Key.previewsMarkdown)
+        markdownMode = defaults.string(forKey: Key.markdownMode).flatMap(PreviewMode.init(rawValue:))
+            ?? (defaults.bool(forKey: Key.previewsMarkdown) ? .preview : .source)
+        stacksSideBySidePreview = defaults.bool(forKey: Key.stacksSideBySidePreview)
+        opensWikiLinksInCurrentTab = defaults.bool(forKey: Key.opensWikiLinksInCurrentTab)
+        opensWikiLinksAsText = defaults.bool(forKey: Key.opensWikiLinksAsText)
     }
 
     private func store(_ value: Any?, _ key: String, isDefault: Bool) {

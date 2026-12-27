@@ -27,14 +27,14 @@ struct StatusBubbleHover: ViewModifier {
     func body(content: Content) -> some View {
         content
             // Full contrast always, dimmed by opacity: a switch between .secondary and .primary doesn't
-            // animate, so the text jumped to bright while the halo was still fading in (ac, 2026-11-24).
+            // animate, so the text jumped to bright while the halo was still fading in.
             // 0.6 is about what .secondary is to .primary. Only the text and icons dim: the surface keeps the
             // window's color at the strength chosen (Based #74).
             .statusBarSurface(contentOpacity: hovered ? 1 : 0.6)
             .background {
                 // Opacity and blur radius animate together, so the glow grows as it appears. Reduce Motion
                 // keeps the radius still and fades only. Cut out where the bubble is: through Liquid Glass it
-                // would fill the bubble with the color (ac's MacBook, glass on), where a solid bubble hides it.
+                // would fill the bubble with the color (with glass on), where a solid bubble hides it.
                 Capsule()
                     .fill(color)
                     .padding(-2)
@@ -195,7 +195,7 @@ struct StatsPanelView: View {
         VStack(spacing: 0) {
             row("Language", ["Files", "Lines", "Code", "Comments", "Blanks"], header: true)
             Divider().padding(.vertical, 3)
-            // As tall as the rows, so the panel ends just below the total (ac, 2026-11-24: it stretched to the
+            // As tall as the rows, so the panel ends just below the total (it stretched to the
             // popover's room); a scroll view only for a project with very many languages.
             if stats.languages.count > Self.rowsShownWhole {
                 ScrollView { rows(stats) }.frame(height: 260)

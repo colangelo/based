@@ -2,7 +2,7 @@ import Combine
 import Foundation
 import Sparkle
 
-/// Updates through Sparkle from Based's own feed on the tailnet Gitea (`UpdatePolicy`). The feed and every archive
+/// Updates through Sparkle from Based's own feed (`UpdatePolicy`). The feed and every archive
 /// are EdDSA-signed with the key whose public half is SUPublicEDKey, and `just publish-update` is the only thing that
 /// signs one. Off, with the reason in `refusal`, unless every condition in `UpdatePolicy` holds.
 final class AppUpdater: NSObject, ObservableObject {
@@ -19,7 +19,7 @@ final class AppUpdater: NSObject, ObservableObject {
     /// Sparkle's own defaults key for `automaticallyDownloadsUpdates`.
     private static let sparkleDownloadsKey = "SUAutomaticallyUpdate"
     /// The user's download setting while `installUpdateNow` has it on: written before the switch, so a crash or a kill
-    /// in between leaves it to be put back at the next launch (security, review of 6e242e1, P3).
+    /// in between leaves it to be put back at the next launch.
     private static let savedDownloadsKey = "basedSavedAutomaticDownloads"
 
     /// Puts back a download setting a crashed or killed `installUpdateNow` left switched on, before Sparkle reads it.

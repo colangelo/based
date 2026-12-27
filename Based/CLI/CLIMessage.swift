@@ -21,14 +21,14 @@ enum CLIMessage {
     // MARK: Who may ask
 
     /// A key each running Based makes at launch, in a file of its own (`CLIKeyFile`, #136), readable by this user only
-    /// (0600). Any process may post or observe a distributed notification, sandboxed ones included (ac/security#79), so
+    /// (0600). Any process may post or observe a distributed notification, sandboxed ones included, so
     /// the key itself is never sent: a request carries `signature`, an HMAC of its contents under the key, and the
     /// app's answers carry one too. A process that can't read the user's files can then neither ask Based to open a
     /// folder or install an update, nor end a `--wait` early; one that saw a request can only send it again, which the
     /// app refuses by its token. A request names the process and the key it is for (`pid`, `keyID`, both signed), and
     /// every other running Based ignores it.
     /// In a folder of its own (0700), so a sandbox profile can deny exactly it and still read settings.toml beside
-    /// it (macos-setup#103).
+    /// it.
     static let keyFolder = FileManager.default.homeDirectoryForCurrentUser
         .appending(path: ".config/based/cli", directoryHint: .isDirectory)
     /// Where 0.22.3 kept the one key for all, and where later releases did until #136: removed at launch.

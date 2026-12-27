@@ -219,7 +219,7 @@ final class ExternalOpener {
     /// A tab in the reader, showing the preview, and the file shown in the tree
     /// (which the sidebar shows when it's brought out). Not the preview when a line was asked for: it would hide it.
     private func openInReader(_ url: URL, _ workspace: WorkspaceModel) {
-        if !open(url, in: workspace) { workspace.activeBuffer?.setShowingPreview(true) }
+        if !open(url, in: workspace) { workspace.showPreview() }
     }
 
     // MARK: Opening
@@ -263,7 +263,7 @@ final class ExternalOpener {
             // Markdown and HTML from outside are opened to be read, so they show as
             // a preview, but the project window keeps its own sidebar and terminal.
             // Not when a line was asked for: the preview would hide it (#101).
-            if isReadable, !wentToLine { workspace.activeBuffer?.setShowingPreview(true) }
+            if isReadable, !wentToLine { workspace.showPreview() }
             workspace.window?.makeKeyAndOrderFront(nil)
             return
         }

@@ -558,6 +558,25 @@ private struct EditorSettingsPane: View {
                     .settingsRow("editor.wrapsLines")
             }
 
+            Section("Markdown") {
+                Picker("Show text and preview", selection: $settings.stacksSideBySidePreview) {
+                    Text("Side by side").tag(false)
+                    Text("One above the other").tag(true)
+                }
+                .settingsRow("editor.stacksPreview")
+                Picker("Open wikilinks in", selection: $settings.opensWikiLinksInCurrentTab) {
+                    Text("New tab").tag(false)
+                    Text("Current tab").tag(true)
+                }
+                .settingsRow("editor.wikilinksTab")
+                .help("Where a [[wikilink]] followed in a preview opens. A tab with unsaved edits is always kept.")
+                Picker("Show linked notes as", selection: $settings.opensWikiLinksAsText) {
+                    Text("Preview").tag(false)
+                    Text("Text").tag(true)
+                }
+                .settingsRow("editor.wikilinksAsText")
+            }
+
             CursorSettingsSection()
 
             Section {

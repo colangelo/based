@@ -141,7 +141,7 @@ struct WindowColorButton: View {
             .frame(width: 10, height: 10)
         }
         .buttonStyle(.titleBarIcon)
-        .help("Window Color")
+        .hint("Window Color")
         .accessibilityLabel("Window Color")
         .popover(isPresented: popoverBinding, arrowEdge: .bottom) {
             WindowColorPanel(key: key, inSheet: false)
@@ -602,7 +602,7 @@ struct WindowColorCommands: Commands {
 // MARK: - Sidebar divider
 
 /// With the Ring style, a 1 pt line of the window's color also runs down the sidebar's trailing edge, whatever the
-/// ring's width (ac, 2026-12-08), so the sidebar and the editor each sit inside a frame of the window's color.
+/// ring's width, so the sidebar and the editor each sit inside a frame of the window's color.
 struct WindowColorSidebarDivider: View {
     let workspace: WorkspaceModel
 

@@ -81,7 +81,9 @@ final class EditorBuffer: Identifiable {
     /// Markdown, CSV and HTML files can switch between their source and a rendered preview;
     /// `nil` for every other kind of file.
     private(set) var previewFormat: PreviewFormat?
-    private(set) var isShowingPreview = false
+    private(set) var viewMode = PreviewMode.source
+    /// The preview is in view, alone or with the text.
+    var isShowingPreview: Bool { viewMode != .source }
     /// No pane has shown the file yet; when one does, it's in the view last chosen
     /// for its format in the window.
     @ObservationIgnored var awaitsPreferredView = false
@@ -104,11 +106,13 @@ final class EditorBuffer: Identifiable {
     @ObservationIgnored private(set) var changesPreview: GitDiffPreview?
     /// Opens a project file a preview link points to.
     @ObservationIgnored var openFile: ((URL) -> Void)?
+    /// Follows a `[[wikilink]]` clicked in the preview.
+    @ObservationIgnored var openWikiLink: ((WikiLink) -> Void)?
     /// The project folder, which an HTML preview may load files from.
     @ObservationIgnored var projectURL: URL?
     /// What the preview may do beyond showing the document: run an HTML page's
     /// scripts, and load from the web. Scripts are off for every HTML file until allowed from the preview's shield
-    /// menu, as git, curl and other tools mark no file as downloaded (ac/security#81); the web is on for a project's
+    /// menu, as git, curl and other tools mark no file as downloaded; the web is on for a project's
     /// files, so Markdown shows its images, and off for one downloaded (quarantined) or opened from outside Based.
     private(set) var runsScripts = true
     private(set) var loadsRemoteContent = true
@@ -221,7 +225,7 @@ final class EditorBuffer: Identifiable {
             // close with it, rather than turn up in a pane that was showing the text.
             if !panes.isEmpty {
                 hideChanges()
-                if isShowingPreview { isShowingPreview = false }
+                if isShowingPreview { viewMode = .source }
             }
         }
         // With every tab closed there's nothing left to refresh.
@@ -241,10 +245,21 @@ final class EditorBuffer: Identifiable {
     private func schedulePreviewRefresh() {
         guard isShowingPreview, preview != nil else { return }
         previewRefresh?.cancel()
+        // Sooner right beside the text, where the preview is watched while typing.
+        let delay = viewMode == .sideBySide ? 150 : 400
         previewRefresh = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(400))
-            guard !Task.isCancelled, let self, self.isShowingPreview,
-                  let preview = self.preview, let controller = self.textController else { return }
+            try? await Task.sleep(for: .milliseconds(delay))
+            guard !Task.isCancelled else { return }
+            self?.refreshPreview()
+        }
+    }
+
+    /// Shows the text as it is now in the preview, at the same place.
+    private func refreshPreview() {
+        guard isShowingPreview, let preview, let controller = textController else { return }
+        if viewMode == .sideBySide {
+            preview.update(controller.textView.string)
+        } else {
             preview.topVisibleLine { line in
                 preview.show(controller.textView.string, line: line)
             }
@@ -311,6 +326,8 @@ final class EditorBuffer: Identifiable {
         private(set) var isLocked: Bool
         private(set) var pageCount: Int
         private let document: PDFDocument
+        /// The view holds its delegate weakly.
+        private let links = PDFLinks()
 
         init(document: PDFDocument, byteCount: Int64) {
             self.document = document
@@ -318,6 +335,7 @@ final class EditorBuffer: Identifiable {
             isLocked = document.isLocked
             pageCount = document.pageCount
             view = PDFView()
+            view.delegate = links
             view.displayMode = .singlePageContinuous
             // Fits the page width to the card until the reader zooms.
             view.autoScales = true
@@ -535,6 +553,11 @@ final class EditorBuffer: Identifiable {
         }
     }
 
+    // MARK: Outline
+
+    /// The outline's items whose insides are hidden, by their `id`.
+    var collapsedOutlineItems: Set<String> = []
+
     // MARK: Status
 
     var language: SyntaxLanguage? { SyntaxLanguage(url: namedURL) }
@@ -571,12 +594,12 @@ final class EditorBuffer: Identifiable {
         // Renamed in Based: the file's own name from here on.
         name = newURL.lastPathComponent
         let newFormat = PreviewFormat(url: newURL)
-        // Renamed into an HTML page: its scripts start off, as for one opened as HTML (ac/security#81).
+        // Renamed into an HTML page: its scripts start off, as for one opened as HTML.
         if newFormat == .html, previewFormat != .html { runsScripts = false }
         previewFormat = newFormat
         // The preview resolves images relative to the old place, and renders the old
         // format; make a new one when needed.
-        isShowingPreview = isShowingPreview && newFormat != nil
+        if newFormat == nil || viewMode == .sideBySide && newFormat?.allowsSideBySide != true { viewMode = .source }
         preview = nil
         if isShowingPreview, let newFormat, let controller = textController {
             let preview = makePreview(for: controller, format: newFormat)
@@ -597,35 +620,38 @@ final class EditorBuffer: Identifiable {
 
     // MARK: Preview
 
-    func togglePreview() {
-        setShowingPreview(!isShowingPreview)
-    }
-
-    /// Switches between source and preview, keeping roughly the same place in the
+    /// Switches between source, preview and both, keeping roughly the same place in the
     /// document. Without `keepingPlace` the editor comes back where it was: it's
     /// about to go somewhere else.
-    func setShowingPreview(_ show: Bool, keepingPlace: Bool = true) {
+    func setViewMode(_ mode: PreviewMode, keepingPlace: Bool = true) {
         // The changes cover both the source and the preview.
         hideChanges()
-        guard let format = previewFormat, let controller = textController, show != isShowingPreview else { return }
-        if show {
+        guard let format = previewFormat, let controller = textController, mode != viewMode,
+              mode != .sideBySide || format.allowsSideBySide else { return }
+        // The editor gives the preview room or gets it back.
+        if viewMode != .preview, mode != .preview { controller.holdPlaceThroughResize() }
+        switch (viewMode, mode) {
+        case (.source, _):
             let preview = self.preview ?? makePreview(for: controller, format: format)
             self.preview = preview
             // The saved line: a file can open in its preview, its editor not shown yet.
             preview.show(controller.textView.string, line: controller.savedTopLine)
-            isShowingPreview = true
-        } else if format == .html {
+            viewMode = mode
+        case (.sideBySide, _):
+            // Both are at the same place already.
+            viewMode = mode
+        case (.preview, _) where format == .html:
             // A page has no source lines to match, so the editor stays where it was.
-            isShowingPreview = false
+            viewMode = mode
             preview?.unloadPage()
-        } else if !keepingPlace {
-            isShowingPreview = false
-        } else {
+        case (.preview, _) where !keepingPlace:
+            viewMode = mode
+        case (.preview, _):
             preview?.topVisibleLine { [weak self] line in
                 // Gone to once the editor is back in the card, in place of any line
                 // it still had to go to.
                 controller.restorePosition(cursor: nil, topLine: line)
-                self?.isShowingPreview = false
+                self?.viewMode = mode
             }
         }
     }
@@ -640,7 +666,7 @@ final class EditorBuffer: Identifiable {
         confinesToOwnFolder = true
         preview?.unloadPage()
         preview = nil
-        isShowingPreview = false
+        viewMode = .source
     }
 
     func setRunsScripts(_ on: Bool) {
@@ -678,6 +704,16 @@ final class EditorBuffer: Identifiable {
         return projectURL
     }
 
+    /// The folder a wikilink in the file may lead to files in: the project, or only the file's own folder when it was
+    /// opened from outside (the same limit its preview reads under) or isn't in the project.
+    /// None for a file with no place on disk.
+    var wikiLinkRoot: URL? {
+        guard url.isFileURL else { return nil }
+        let folder = url.deletingLastPathComponent()
+        guard !confinesToOwnFolder, let projectURL, FileTarget.isInside(url, root: projectURL) else { return folder }
+        return projectURL
+    }
+
     private static func isQuarantined(_ url: URL) -> Bool {
         TextFile.quarantine(of: url) != nil
     }
@@ -694,9 +730,22 @@ final class EditorBuffer: Identifiable {
                                       runsScripts: runsScripts, loadsRemoteContent: loadsRemoteContent)
         if let reading { preview.reading = reading }
         preview.onOpenFile = { [weak self] url in self?.openFile?(url) }
+        preview.onOpenWikiLink = { [weak self] link in self?.openWikiLink?(link) }
+        // Beside the text, Escape goes back to it, as from the sidebar.
+        preview.onEscape = { [weak self] in
+            guard let self, self.viewMode == .sideBySide, let textView = self.textController?.textView else { return false }
+            return textView.window?.makeFirstResponder(textView) ?? false
+        }
         preview.onType = { [weak self] characters in
             guard let self else { return }
-            self.isShowingPreview = false
+            if self.viewMode == .sideBySide {
+                // The editor is there already, and only needs the keyboard.
+                guard let textView = self.textController?.textView else { return }
+                textView.window?.makeFirstResponder(textView)
+                textView.insertText(characters, replacementRange: textView.selectedRange())
+                return
+            }
+            self.viewMode = .source
             // Once the editor is back in the card, type the character there: the
             // editor of the pane the preview was in.
             DispatchQueue.main.async {
@@ -881,7 +930,8 @@ final class EditorBuffer: Identifiable {
             preview.onType = { [weak self] characters in
                 guard let self else { return }
                 self.hideChanges()
-                self.isShowingPreview = false
+                // Beside the preview, the text is there to type in as well.
+                if self.viewMode == .preview { self.viewMode = .source }
                 DispatchQueue.main.async {
                     guard let textView = self.textController?.textView else { return }
                     textView.insertText(characters, replacementRange: textView.selectedRange())
@@ -1011,11 +1061,7 @@ final class EditorBuffer: Identifiable {
         if changed, let undoManager = controller.textView.undoManager {
             registerUndo(of: DiskSync.Reload(before: before, after: diskBase), isUndone: false, in: undoManager)
         }
-        if isShowingPreview, let preview {
-            preview.topVisibleLine { line in
-                preview.show(controller.textView.string, line: line)
-            }
-        }
+        refreshPreview()
     }
 
     /// The version of the file the text is based on, and how its bytes were read.

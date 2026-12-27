@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Settings › About: the app's name and version, and the licenses of the
-/// open-source code it ships with. No copyright line: Based combines ac's own code
+/// open-source code it ships with. No copyright line: Based combines its author's own code
 /// with Silica's, whose notice is in the acknowledgements and in LICENSE (#82).
 struct AboutSettingsView: View {
     @State private var shownLicense: Acknowledgement?

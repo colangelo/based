@@ -35,7 +35,7 @@ struct ProjectBubbleView: View {
                         .frame(maxWidth: 160)
                 }
                 .buttonStyle(.plain)
-                .help(branchHelp)
+                .hint(branchHelp)
                 .accessibilityLabel("Branch: \(branch)")
             }
             if let quickOpenKeys {
@@ -43,7 +43,7 @@ struct ProjectBubbleView: View {
                     Text("\(quickOpenKeys) Open a file").fixedSize()
                 }
                 .buttonStyle(.plain)
-                .help(quickOpenHelp)
+                .hint(quickOpenHelp)
             }
         }
         .font(.caption)

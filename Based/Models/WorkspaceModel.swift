@@ -70,6 +70,16 @@ final class WorkspaceModel {
     /// What the sidebar shows: the file tree, Find in Project or the changed files.
     var sidebarMode: SidebarMode = .explorer
     private var isSearchShown: Bool { isSidebarVisible && sidebarMode == .search }
+    var isRightSidebarVisible = false
+    /// What the right sidebar shows about the file in the focused pane.
+    var rightSidebarMode: RightSidebarMode = .outline
+    /// As `sidebarWidth`.
+    var rightSidebarWidth = UserDefaults.standard.object(forKey: WorkspaceLayout.lastRightSidebarWidthKey) as? Double ?? 260 {
+        didSet { if rightSidebarWidth != oldValue { scheduleSessionSave() } }
+    }
+    /// Goes up when the project is read from disk again, for what the File Info shows
+    /// that no open tab keeps track of: a file's tags, or who may write to it.
+    private(set) var refreshCount = 0
     let search: ProjectSearchModel
     /// The project's git status: the badges on the tree's rows and the Changes list.
     let git: GitModel
@@ -94,6 +104,8 @@ final class WorkspaceModel {
         case commit
         /// Source Control's list of changes, stashes and history.
         case changes
+        /// The right sidebar, whichever part it shows.
+        case right
     }
     /// Bumped with each request, for views that are already there.
     var sidebarFocusRequest = 0
@@ -166,6 +178,7 @@ final class WorkspaceModel {
     @ObservationIgnored private var resignActiveObserver: NSObjectProtocol?
     @ObservationIgnored private var isRestoringSession = false
     @ObservationIgnored private var sessionSaveTask: Task<Void, Never>?
+    @ObservationIgnored private var wikiLinkTask: Task<Void, Never>?
     /// Where the last Save As put its file, for closing a tab that was saved on the way.
     @ObservationIgnored private var savedAsURL: URL?
 
@@ -307,6 +320,7 @@ final class WorkspaceModel {
             self.terminationObserver = nil
         }
         replaceTask?.cancel()
+        wikiLinkTask?.cancel()
         watcher?.stop()
         watcher = nil
         git.stop()
@@ -408,6 +422,60 @@ final class WorkspaceModel {
         if !isSidebarVisible {
             isTreeFocused = false; isOpenFolderFocused = false; isSidebarFieldFocused = false; isSidebarListFocused = false
         }
+    }
+
+    // MARK: Right sidebar
+
+    enum RightSidebarMode: String {
+        case outline, info
+    }
+
+    /// The right sidebar has the keyboard.
+    @ObservationIgnored var isRightSidebarFocused = false
+
+    /// The Right Sidebar, Outline and File Info commands: shows the sidebar, with `mode` in it unless it's to stay as
+    /// it is, and puts the keyboard there. From there, hides it and goes back to the editor, as ⌃` does from the terminal.
+    func toggleRightSidebar(_ mode: RightSidebarMode? = nil) {
+        if isRightSidebarVisible, isRightSidebarFocused, mode == nil || mode == rightSidebarMode {
+            hideRightSidebar()
+        } else {
+            showRightSidebar(mode ?? rightSidebarMode)
+        }
+    }
+
+    func showRightSidebar(_ mode: RightSidebarMode) {
+        rightSidebarMode = mode
+        if !isRightSidebarVisible {
+            withAnimation(.snappy) { isRightSidebarVisible = true }
+        }
+        requestSidebarFocus(.right)
+    }
+
+    func hideRightSidebar() {
+        guard isRightSidebarVisible else { return }
+        let hadKeyboard = isRightSidebarFocused
+        withAnimation(.snappy) { isRightSidebarVisible = false }
+        isRightSidebarFocused = false
+        if hadKeyboard { focusPaneContent() }
+    }
+
+    /// Goes to something in the outline, in what the focused pane shows of the file:
+    /// its text, its preview, or both. The keyboard goes there too.
+    func goToOutlineItem(_ item: OutlineItem, in buffer: EditorBuffer) {
+        guard buffer === activeBuffer, let controller = buffer.textController else { return }
+        if buffer.previewFormat == .markdown, viewMode(of: buffer, in: focusedPane) == .preview,
+           !showsChanges(buffer, in: focusedPane) {
+            // The cursor goes along, for the outline to show where that is, and for
+            // the text to be there when it's gone back to.
+            controller.restorePosition(cursor: controller.offset(ofLine: item.line), topLine: item.line)
+            buffer.preview?.scroll(toLine: item.line)
+            focusPaneContent()
+            return
+        }
+        showText(of: buffer)
+        // Beside the text, it follows there only if the heading isn't folded away.
+        if buffer.previewFormat == .markdown { buffer.preview?.revealHeading(atLine: item.line) }
+        DispatchQueue.main.async { controller.goToSection(atLine: item.line) }
     }
 
     // MARK: Terminal
@@ -536,7 +604,7 @@ final class WorkspaceModel {
     /// Starts a terminal in a new last tab, and makes it the one the card shows.
     @discardableResult
     private func makeTerminal() -> TerminalSession {
-        // Not in a folder whose git config runs programs (ac/security#79): a prompt that shows git status (starship,
+        // Not in a folder whose git config runs programs: a prompt that shows git status (starship,
         // powerlevel10k) would run them as the shell starts. Home instead; the window has said why it runs no git.
         let untrusted = !isScratch && Git.untrustedReason(for: rootURL) != nil
         let home = URL(filePath: RealHome.path, directoryHint: .isDirectory)
@@ -614,6 +682,18 @@ final class WorkspaceModel {
     func focusEditor() {
         guard let window else { return }
         _ = focusActiveTabContent(in: window)
+    }
+
+    /// The Editor command (⌥⌘1): `focusEditor`, and with the text beside its preview, from the text on to the preview,
+    /// to scroll it or Tab through its links. The same key, Escape or typing goes back.
+    func focusEditorOrPreview() {
+        if let window, let buffer = activeBuffer, viewMode(of: buffer, in: focusedPane) == .sideBySide,
+           !showsChanges(buffer, in: focusedPane), let preview = buffer.preview, preview.webView.window === window,
+           let textView = buffer.editor(in: focusedPane)?.textView, window.firstResponder === textView {
+            window.makeFirstResponder(preview.webView)
+            return
+        }
+        focusEditor()
     }
 
     /// Views in the title bar that take drags themselves (a tab, the divider
@@ -1521,6 +1601,7 @@ final class WorkspaceModel {
 
     /// Re-reads the tree and every folder icon, and checks open files against the disk.
     func refresh() {
+        refreshCount &+= 1
         guard !isScratch else { return }
         // A folder's icon may have been changed in Finder: asked for, or as Based comes back to the front.
         FolderIcons.shared.reload()
@@ -1743,10 +1824,10 @@ final class WorkspaceModel {
             guard let buffer = buffer(in: pane), buffer.awaitsPreferredView else { continue }
             buffer.awaitsPreferredView = false
             // A conflict is settled in the source, where the conflict bar is.
-            guard buffer.previewFormat == .markdown, reading.previewsMarkdown,
+            guard buffer.previewFormat == .markdown, reading.markdownMode != .source,
                   !mayBeConflicted(buffer) else { continue }
             buffer.setAuxiliaryPane(pane)
-            buffer.setShowingPreview(true)
+            buffer.setViewMode(reading.markdownMode)
         }
     }
 
@@ -1769,12 +1850,15 @@ final class WorkspaceModel {
         }
         // Links in a preview open other project files here, like Quick Open. A link in a file from outside opens its
         // target under the same limits: otherwise a restricted README's link to demo.html would run its scripts with
-        // the project as its read root (preview review S2, ac/security#81).
+        // the project as its read root.
         buffer.openFile = { [weak self, weak buffer] target in
             guard let self else { return }
             self.open(target)
             if buffer?.isRestricted == true { self.buffers[target]?.restrictForOutsideOpen() }
             self.reveal(target)
+        }
+        buffer.openWikiLink = { [weak self, weak buffer] link in
+            if let buffer { self?.openWikiLink(link, from: buffer) }
         }
         buffer.onEdit = { [weak self, weak buffer] in
             guard let self, let url = buffer?.url else { return }
@@ -2070,7 +2154,7 @@ final class WorkspaceModel {
 
     /// Makes a change of the panes that ends in the layout `next`, in the transaction `PaneLayout.animatesChange`
     /// picks for it, whatever animation the caller runs it in. A pane that goes, goes at once: animated, the
-    /// closing pane stayed on screen and the other kept its old size until the window was resized (ac, 0.19.2 and
+    /// closing pane stayed on screen and the other kept its old size until the window was resized (seen in 0.19.2 and
     /// 0.19.3, ⌘D then ⌘W). The rest of the window had been redrawn, so only the animation stood still. 0.20.0
     /// stopped animating Close Pane itself, but the tab's close button and a middle click close a tab inside an
     /// animation of their own, which then went on to close its pane (#83).
@@ -2153,7 +2237,8 @@ final class WorkspaceModel {
             changes.focus()
             return true
         }
-        if showsPreview(buffer, in: focusedPane) {
+        // Beside the preview, the keyboard is the text's.
+        if viewMode(of: buffer, in: focusedPane) == .preview {
             if let preview = buffer.preview, preview.webView.window === window {
                 return window.makeFirstResponder(preview.webView)
             }
@@ -2177,42 +2262,161 @@ final class WorkspaceModel {
         return holders.first == pane
     }
 
+    /// Whether a pane shows a file's text, its preview, or the two together.
+    func viewMode(of buffer: EditorBuffer, in pane: PaneLayout.PaneID) -> PreviewMode {
+        hostsAuxiliaryView(of: buffer, in: pane) ? buffer.viewMode : .source
+    }
+
+    /// The preview is in the pane, alone or beside the text.
     func showsPreview(_ buffer: EditorBuffer, in pane: PaneLayout.PaneID) -> Bool {
-        buffer.isShowingPreview && hostsAuxiliaryView(of: buffer, in: pane)
+        viewMode(of: buffer, in: pane) != .source
     }
 
     func showsChanges(_ buffer: EditorBuffer, in pane: PaneLayout.PaneID) -> Bool {
         buffer.isShowingChanges && hostsAuxiliaryView(of: buffer, in: pane)
     }
 
-    /// Switches a pane between a file's source and its preview. A preview that's
+    /// Switches a pane between a file's source, its preview and both. A preview that's
     /// showing in another pane comes over to this one.
-    func setShowingPreview(_ show: Bool, of buffer: EditorBuffer, in pane: PaneLayout.PaneID) {
+    func setViewMode(_ mode: PreviewMode, of buffer: EditorBuffer, in pane: PaneLayout.PaneID) {
         if buffer.previewFormat == .markdown {
-            reading.previewsMarkdown = show
+            reading.markdownMode = mode
         }
-        if show {
+        switchView(of: buffer, to: mode, in: pane)
+    }
+
+    /// `setViewMode`, without taking it for the user's choice of view for other files.
+    private func switchView(of buffer: EditorBuffer, to mode: PreviewMode, in pane: PaneLayout.PaneID) {
+        if mode != .source {
             let wasElsewhere = buffer.isShowingPreview && !hostsAuxiliaryView(of: buffer, in: pane)
             buffer.setAuxiliaryPane(pane)
-            // The changes cover the preview.
-            if wasElsewhere { buffer.hideChanges() } else { buffer.setShowingPreview(true) }
+            // This pane has been showing the text, which stays where it is.
+            buffer.setViewMode(mode, keepingPlace: !wasElsewhere)
         } else if hostsAuxiliaryView(of: buffer, in: pane) {
-            buffer.setShowingPreview(false)
+            // The keyboard goes from the preview beside the text to the text, which stays: nothing else gives it over.
+            if buffer.viewMode == .sideBySide, let webView = buffer.preview?.webView, let window = webView.window,
+               (window.firstResponder as? NSView)?.isDescendant(of: webView) == true {
+                window.makeFirstResponder(buffer.textController?.textView)
+            }
+            buffer.setViewMode(.source)
         }
     }
 
-    /// Show Preview / Show Markdown, for the focused pane's tab.
+    /// Show Preview / Show Markdown, for the focused pane's tab. From side by side it goes to the preview alone, as
+    /// Side by Side goes back to the text: each of the three views is one key from the others.
     func togglePreview() {
         guard let buffer = activeBuffer, buffer.previewFormat != nil else { return }
-        setShowingPreview(!showsPreview(buffer, in: focusedPane), of: buffer, in: focusedPane)
+        setViewMode(viewMode(of: buffer, in: focusedPane) == .preview ? .source : .preview, of: buffer, in: focusedPane)
+    }
+
+    /// Text and Preview Side by Side, for the focused pane's tab. Turned off, it leaves the text.
+    func toggleSideBySidePreview() {
+        guard let buffer = activeBuffer, buffer.previewFormat?.allowsSideBySide == true else { return }
+        let isSideBySide = viewMode(of: buffer, in: focusedPane) == .sideBySide && !showsChanges(buffer, in: focusedPane)
+        setViewMode(isSideBySide ? .source : .sideBySide, of: buffer, in: focusedPane)
+    }
+
+    /// The active tab was opened from outside to be read: the preview is in view, without that being the window's
+    /// choice for the files after it.
+    func showPreview() {
+        guard let buffer = activeBuffer else { return }
+        buffer.setViewMode(buffer.viewMode == .sideBySide ? .sideBySide : .preview)
     }
 
     /// Makes the focused pane show a file's text, if it's showing the file's
-    /// preview or changes: a line or a match is about to be gone to.
+    /// preview or changes in its place: a line or a match is about to be gone to.
     func showText(of buffer: EditorBuffer) {
         guard hostsAuxiliaryView(of: buffer, in: focusedPane) else { return }
         buffer.hideChanges()
-        if buffer.isShowingPreview { buffer.setShowingPreview(false, keepingPlace: false) }
+        if buffer.viewMode == .preview { buffer.setViewMode(.source, keepingPlace: false) }
+    }
+
+    // MARK: Wikilinks
+
+    /// Follows a `[[wikilink]]` clicked in a file's preview. One that leads nowhere beeps.
+    private func openWikiLink(_ link: WikiLink, from buffer: EditorBuffer) {
+        wikiLinkTask?.cancel()
+        let document = buffer.url
+        guard let root = buffer.wikiLinkRoot else { return }
+        // Not all of the home folder, or of the disk, for a file that lies right in it.
+        // Nor all of Downloads, say, for a file opened from outside: only what is named from its own folder.
+        let searchesBelow = !buffer.isRestricted && !WikiLink.holdsHome(root, home: RealHome.path)
+        wikiLinkTask = Task { [weak self, weak buffer] in
+            // Off the main actor, as it may have to look through the whole project.
+            let target: URL? = link.path.isEmpty ? document : await runDetached {
+                link.file(from: document, in: root, searchingBelow: searchesBelow)
+            }
+            // Not if the preview has been left in the meantime.
+            guard let self, let buffer, !Task.isCancelled, let pane = pane(showingPreviewOf: buffer) else { return }
+            guard let target else {
+                NSSound.beep()
+                return
+            }
+            if target == buffer.url {
+                await goToHeading(of: link, in: buffer, pane: pane)
+            } else {
+                openLinkedFile(target, from: buffer, in: pane)
+                guard let linked = buffers[target], linked.previewFormat == .markdown else { return }
+                await goToHeading(of: link, in: linked, pane: focusedPane)
+            }
+        }
+    }
+
+    private func pane(showingPreviewOf buffer: EditorBuffer) -> PaneLayout.PaneID? {
+        layout.panes.first { self.buffer(in: $0) === buffer && showsPreview(buffer, in: $0) }
+    }
+
+    /// Goes to the heading a link names, if it does name one, in the preview, or in the text when that's what shows.
+    private func goToHeading(of link: WikiLink, in buffer: EditorBuffer, pane: PaneLayout.PaneID) async {
+        guard let heading = link.heading, let text = buffer.textController?.textView.string else { return }
+        let line = await MarkdownHTMLRenderer.line(ofHeading: heading, in: text)
+        // The tab may have been left, or closed, while a long note was read.
+        guard !Task.isCancelled, self.buffer(in: pane) === buffer else { return }
+        guard let line else {
+            NSSound.beep()
+            return
+        }
+        if showsPreview(buffer, in: pane) {
+            if buffer.preview?.scroll(toLine: line) == false, viewMode(of: buffer, in: pane) == .sideBySide {
+                buffer.textController?.goToSection(atLine: line, takesFocus: false)
+            }
+        } else {
+            buffer.textController?.goToLine(line)
+        }
+    }
+
+    /// Opens the file a wikilink led to, beside the tab the link is in or in its place, as chosen in Settings.
+    private func openLinkedFile(_ target: URL, from source: EditorBuffer, in pane: PaneLayout.PaneID) {
+        let settings = EditorSettings.shared
+        // As the link's own file is shown: the preview alone, or beside the text.
+        let mode = settings.opensWikiLinksAsText ? .source : viewMode(of: source, in: pane)
+        // Gone to if it's there already, and both tabs stay.
+        let isNewTab = paneTabs[pane]?.contains(target) != true
+        activate(source.url, in: pane)
+        open(target, preferSource: true)
+        // The limits of a file from outside go along, as with any link in one (see `wire`), before it has a preview.
+        if source.isRestricted { buffers[target]?.restrictForOutsideOpen() }
+        reveal(target)
+        if let buffer = buffers[target], buffer.previewFormat == .markdown {
+            showLinkedNote(buffer, as: mode, in: focusedPane)
+        }
+        // Unsaved edits aren't asked about for following a link; their tab stays.
+        guard settings.opensWikiLinksInCurrentTab, isNewTab, activeTab(in: pane) == target,
+              !source.needsSaving || panes(holding: source.url).count > 1 else { return }
+        closeTab(source.url, in: pane)
+    }
+
+    private func showLinkedNote(_ buffer: EditorBuffer, as mode: PreviewMode, in pane: PaneLayout.PaneID) {
+        if hostsAuxiliaryView(of: buffer, in: pane) { buffer.hideChanges() }
+        // A conflict is settled in the source, where the conflict bar is.
+        guard mode != .source, !mayBeConflicted(buffer) else {
+            if hostsAuxiliaryView(of: buffer, in: pane), buffer.isShowingPreview {
+                buffer.setViewMode(.source)
+            }
+            return
+        }
+        // One that's there already stays as it is, alone or beside the text.
+        if !showsPreview(buffer, in: pane) { switchView(of: buffer, to: mode, in: pane) }
     }
 
     // MARK: File operations
@@ -2556,6 +2760,9 @@ final class WorkspaceModel {
 
         isSidebarVisible = session.isSidebarVisible
         if let width = session.sidebarWidth { sidebarWidth = width }
+        isRightSidebarVisible = session.isRightSidebarVisible ?? false
+        rightSidebarMode = session.rightSidebarMode.flatMap(RightSidebarMode.init(rawValue:)) ?? .outline
+        if let width = session.rightSidebarWidth { rightSidebarWidth = width }
         // The files that are still there, by the path they were saved under.
         var reopened: [String: URL] = [:]
         var order: [URL] = []
@@ -2649,6 +2856,9 @@ final class WorkspaceModel {
             passingTab: layout.isSplit ? nil : path(passingTab(in: focusedPane)),
             isSidebarVisible: isSidebarVisible,
             sidebarWidth: sidebarWidth,
+            isRightSidebarVisible: isRightSidebarVisible,
+            rightSidebarMode: rightSidebarMode.rawValue,
+            rightSidebarWidth: rightSidebarWidth,
             split: split,
             savedAt: .now
         )

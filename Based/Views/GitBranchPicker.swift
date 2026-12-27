@@ -219,6 +219,7 @@ private struct GitBranchRow<Actions: View>: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
+            .hint("Branch Actions")
             .accessibilityLabel("Actions for \(name)")
         }
         .padding(.horizontal, 10)

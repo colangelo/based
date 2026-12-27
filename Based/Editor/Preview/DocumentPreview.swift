@@ -9,7 +9,7 @@ import WebKit
 /// A Markdown or CSV page is HTML from the format's renderer (`MarkdownHTMLRenderer`,
 /// `CSVHTMLRenderer`), styled to match the editor and drawn on a transparent
 /// background so the glass card shows through. Scripts in the document itself never
-/// run; Based's own small script (scroll position) runs in a separate
+/// run; Based's own small script (scroll position, updates while typing) runs in a separate
 /// script world. Relative images load from disk through the `based-preview:` scheme,
 /// links to project files open in Based, and web links open in the browser.
 ///
@@ -28,8 +28,14 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
 
     /// Opens another file in the project (a link to it was clicked).
     var onOpenFile: ((URL) -> Void)?
+    /// Follows a `[[wikilink]]` the user clicked, or pressed Return on.
+    var onOpenWikiLink: ((WikiLink) -> Void)?
     /// A character was typed; switch to the source and insert it.
     var onType: ((String) -> Void)?
+    /// Escape was pressed; true when the keyboard went somewhere else.
+    var onEscape: (() -> Bool)?
+    /// Keeps the editor beside the preview at the same place, while there is one.
+    weak var scrollSync: PreviewScrollSync?
 
     private let fileURL: URL
     private let format: PreviewFormat
@@ -41,6 +47,8 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
     /// The folder an HTML page may load files from.
     private let readAccessURL: URL
     private var pendingLine: Int?
+    /// Asked for while the page was still being rendered: comes before the line it was to open at.
+    private var lineToShow: Int?
     private var renderTask: Task<Void, Never>?
     /// HTML to show once the web content process may read `readAccessURL` (see `show(html:)`).
     private var pendingHTML: String?
@@ -60,6 +68,8 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
     /// Where an HTML page was scrolled to when it was taken down (see `unloadPage()`).
     private var savedScroll: CGPoint?
     private var isUnloaded = false
+    /// The page of a format Based renders is there, for `update(_:)` to change in place.
+    private var isPageLoaded = false
     private var baseURL: URL {
         URL(string: Self.scheme + "://local" + Self.encodedPath(fileURL.deletingLastPathComponent().path(percentEncoded: false)))!
     }
@@ -91,12 +101,17 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
         webView = PreviewWebView(frame: .zero, configuration: configuration)
         super.init()
         webView.navigationDelegate = self
+        if format.allowsSideBySide {
+            // In Based's own script world, so that nothing in the document can post to it.
+            configuration.userContentController.add(ScrollMessageHandler(self), contentWorld: .defaultClient, name: "basedScroll")
+        }
 
         // An HTML page keeps the web view's own background, and the keyboard, as in a browser.
         guard format != .html else { return }
         webView.underPageBackgroundColor = .clear
         webView.setValue(false, forKey: "drawsBackground")
         webView.onType = { [weak self] characters in self?.onType?(characters) }
+        webView.onEscape = { [weak self] in self?.onEscape?() ?? false }
         for name in [Notification.Name.syntaxThemeDidChange, .readingStyleDidChange, .editorFontSizeDidChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(styleDidChange), name: name, object: nil)
         }
@@ -114,7 +129,10 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
         guard format != .html else { return }
         webView.appearance = reading.appearance
         guard let data = try? JSONEncoder().encode(Self.css(reading)), let css = String(data: data, encoding: .utf8) else { return }
-        webView.evaluateJavaScript("{ const style = document.querySelector('head > style'); if (style) style.textContent = \(css); }", in: nil, in: .defaultClient) { _ in }
+        webView.evaluateJavaScript("{ const style = document.querySelector('head > style'); if (style) style.textContent = \(css); }", in: nil, in: .defaultClient) { [weak self] _ in
+            // The page wraps anew; the editor beside it stays where it is.
+            self?.scrollSync?.previewDidChange()
+        }
     }
 
     /// Takes effect with the next `show(_:line:)`.
@@ -166,17 +184,83 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
         // call takes over from one that is still rendering, which stops between diagrams.
         renderTask?.cancel()
         renderTask = Task { [weak self, format] in
-            // A detached task isn't cancelled with this one unless told to.
-            let rendering = Task.detached(priority: .userInitiated) {
-                await format.html(for: text)
-            }
-            let body = await withTaskCancellationHandler { await rendering.value } onCancel: { rendering.cancel() }
+            let body = await Self.body(for: text, format)
             guard let self, !Task.isCancelled else { return }
             // Set with the load it belongs to, not before: a page still loading from
             // an earlier call would take it when it finishes.
-            self.pendingLine = line
+            self.pendingLine = self.lineToShow ?? line
+            self.lineToShow = nil
+            self.isPageLoaded = false
             self.isStartingPage = true
             self.pageNavigation = self.webView.loadHTMLString(Self.page(body: body, isTable: format.isTable, reading: self.reading), baseURL: self.baseURL)
+        }
+    }
+
+    private static func body(for text: String, _ format: PreviewFormat) async -> String {
+        // A detached task isn't cancelled with the caller's unless told to.
+        let rendering = Task.detached(priority: .userInitiated) {
+            await format.html(for: text)
+        }
+        return await withTaskCancellationHandler { await rendering.value } onCancel: { rendering.cancel() }
+    }
+
+    /// Renders the file's `text` again into the page that's showing, which keeps its
+    /// place and changes only the blocks that differ: loading the page anew, as
+    /// `show(_:line:)` does, would blink with every pause in typing.
+    func update(_ text: String) {
+        renderTask?.cancel()
+        renderTask = Task { [weak self, format] in
+            let body = await Self.body(for: text, format)
+            guard let self, !Task.isCancelled else { return }
+            guard isPageLoaded else {
+                // Still loading an older text, or its process is gone.
+                show(text, line: pendingLine ?? 1)
+                return
+            }
+            webView.callAsyncJavaScript(
+                "based.update(body, css)", arguments: ["body": body, "css": Self.css(reading)], in: nil, in: .defaultClient
+            ) { [weak self] _ in self?.scrollSync?.previewDidChange() }
+        }
+    }
+
+    /// Scrolls to where the editor beside the preview is, a file of `lineCount` lines.
+    func scroll(toSyncPosition position: Double, lineCount: Int, completion: @escaping () -> Void) {
+        webView.evaluateJavaScript("based.sync(\(position), \(PreviewScrollSync.end(lineCount: lineCount)))", in: nil, in: .defaultClient) { _ in completion() }
+    }
+
+    /// Scrolls to the block nearest `line`, and the editor beside the preview with it. False when the page is still
+    /// loading: it goes there once it has, and then to where the editor is, which has to be sent there too.
+    @discardableResult
+    func scroll(toLine line: Int) -> Bool {
+        guard isPageLoaded else {
+            pendingLine = line
+            lineToShow = line
+            return false
+        }
+        webView.evaluateJavaScript("based.goToLine(\(line))", in: nil, in: .defaultClient) { _ in }
+        return true
+    }
+
+    /// Opens the callouts that the heading at `line` is folded away in, for an editor
+    /// beside the preview that's about to go there. `scroll(toLine:)` does so itself.
+    func revealHeading(atLine line: Int) {
+        guard isPageLoaded else { return }
+        webView.evaluateJavaScript("based.revealHeading(\(line))", in: nil, in: .defaultClient) { _ in }
+    }
+
+    /// Hands the page's scroll messages on. The web view keeps its message handlers
+    /// alive, and the preview keeps the web view: this breaks the circle.
+    private final class ScrollMessageHandler: NSObject, WKScriptMessageHandler {
+        private weak var preview: DocumentPreview?
+
+        init(_ preview: DocumentPreview) {
+            self.preview = preview
+        }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            // Worked out from the blocks' `data-line`, which raw HTML in the document can set to anything.
+            guard let position = message.body as? Double, position.isFinite else { return }
+            preview?.scrollSync?.previewDidScroll(to: position)
         }
     }
 
@@ -292,9 +376,15 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
             }
             return
         }
+        // Not for the notice shown when the web couldn't be blocked: the document must not get into that page.
+        isPageLoaded = navigation === pageNavigation
+        // Gone to here, so not once more when the page is next made.
+        if isPageLoaded { lineToShow = nil }
         guard let line = pendingLine else { return }
         pendingLine = nil
-        webView.evaluateJavaScript("based.scrollToLine(\(line))", in: nil, in: .defaultClient) { _ in }
+        webView.evaluateJavaScript("based.scrollToLine(\(line))", in: nil, in: .defaultClient) { [weak self] _ in
+            self?.scrollSync?.previewDidChange()
+        }
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -331,7 +421,7 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
             return
         }
         // A frame in the page loads only what a page may show: not an app's URL scheme (x-apple…, mailto, an
-        // editor's), which nothing should start from inside a preview (preview review S4, ac/security#81).
+        // editor's), which nothing should start from inside a preview.
         if navigationAction.targetFrame?.isMainFrame == false {
             let allowed = ["about", "data", "blob", "file", Self.scheme] + (loadsRemoteContent ? ["http", "https"] : [])
             guard allowed.contains(navigationAction.request.url?.scheme?.lowercased() ?? "") else {
@@ -363,7 +453,7 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
                 if FileManager.default.fileExists(atPath: target.path(percentEncoded: false), isDirectory: &isDirectory), !isDirectory.boolValue {
                     onOpenFile?(target)
                 }
-            } else if ["http", "https", "mailto"].contains(url.scheme?.lowercased()) {
+            } else if OutsideLink.mayOpen(url) {
                 NSWorkspace.shared.open(url)
             }
             return
@@ -372,12 +462,16 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
         // Markdown can carry raw HTML, e.g. a <meta http-equiv="refresh"> that would
         // otherwise open a browser or a local file as soon as the preview loads.
         guard navigationAction.navigationType == .linkActivated else { return }
-        if url.scheme == Self.scheme {
+        if url.scheme?.lowercased() == WikiLink.scheme {
+            // It may look through the whole project, so only for a real click or Return, not one a script made.
+            guard (webView as? PreviewWebView)?.isUserActivationRecent == true, let link = WikiLink(url: url) else { return }
+            onOpenWikiLink?(link)
+        } else if url.scheme == Self.scheme {
             let path = url.path(percentEncoded: false)
             if let fragment = url.fragment, path == baseURL.path(percentEncoded: false) || path == fileURL.path(percentEncoded: false) {
                 // An #anchor in this document.
                 let id = fragment.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
-                webView.evaluateJavaScript("document.getElementById('\(id)')?.scrollIntoView()", in: nil, in: .defaultClient) { _ in }
+                webView.evaluateJavaScript("{ const target = document.getElementById('\(id)'); based.reveal(target); target?.scrollIntoView(); }", in: nil, in: .defaultClient) { _ in }
                 return
             }
             let target = URL(filePath: path)
@@ -385,7 +479,7 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
             if FileManager.default.fileExists(atPath: target.path(percentEncoded: false), isDirectory: &isDirectory), !isDirectory.boolValue {
                 onOpenFile?(target)
             }
-        } else if ["http", "https", "mailto"].contains(url.scheme?.lowercased()) {
+        } else if OutsideLink.mayOpen(url) {
             NSWorkspace.shared.open(url)
         }
     }
@@ -413,6 +507,7 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         // A new process starts without the access the old one was given.
         hasReadAccess = false
+        isPageLoaded = false
         pendingHTML = nil
         accessNavigation = nil
         isStartingPage = false
@@ -477,6 +572,22 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
         :not(pre) > code { padding: 0.15em 0.35em; border-radius: 4px; background: rgba(128, 128, 128, 0.14); }
         pre { padding: 12px 14px; border-radius: 8px; background: rgba(128, 128, 128, 0.10); overflow-x: auto; line-height: 1.45; }
         blockquote { margin-left: 0; padding: 0 1em; border-left: 3px solid rgba(128, 128, 128, 0.35); color: rgba(0, 0, 0, 0.6); }
+        /* Callouts: `> [!NOTE]`. */
+        .callout { margin: 0 0 1em; padding: 10px 14px; border-radius: 8px; background: rgba(var(--color), \(Callout.Color.groundOpacity.light)); }
+        \(Callout.Color.css(dark: false))
+        .callout-title { display: flex; align-items: flex-start; gap: 0.5em; color: rgb(var(--color)); font-weight: 600; }
+        .callout-title > span { min-width: 0; overflow-wrap: anywhere; }
+        /* As high as a line of the title, which may have several. */
+        .callout-title > svg { flex: none; width: 1.1em; height: 1.6em; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+        .callout-title > .chevron { width: 0.8em; }
+        summary.callout-title { list-style: none; cursor: default; -webkit-user-select: none; user-select: none; }
+        summary.callout-title::-webkit-details-marker { display: none; }
+        summary.callout-title:focus { outline: none; }
+        summary.callout-title:focus-visible { outline: 2px solid rgba(var(--color), 0.5); outline-offset: 3px; border-radius: 4px; }
+        details[open] > .callout-title > .chevron { rotate: 90deg; }
+        .callout-body { margin-top: 0.35em; }
+        .callout-body > :first-child { margin-top: 0; }
+        .callout-body > :last-child { margin-bottom: 0; }
         ul, ol { padding-left: 1.6em; }
         li > p { margin: 0 0 0.4em; }
         li.task { list-style: none; margin-left: -1.3em; }
@@ -531,6 +642,8 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
           body { color: rgba(255, 255, 255, 0.88); }
           a { color: \(hex(link.dark)); }
           blockquote { color: rgba(255, 255, 255, 0.6); }
+          .callout { background: rgba(var(--color), \(Callout.Color.groundOpacity.dark)); }
+          \(Callout.Color.css(dark: true))
           /* Mid gray barely lifts a dark page or the window's tinted glass: code gets a light chip with an edge,
              a block a darker well with one, whatever the page behind it. */
           :not(pre) > code { background: rgba(255, 255, 255, 0.13); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.10); }
@@ -554,13 +667,26 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
     /// Runs in Based's own script world, not the document's.
     private static let script = """
     window.based = {
-      blocks() { return Array.from(document.querySelectorAll('[data-line]')); },
+      // Without those folded away in a callout or another <details>, which are nowhere
+      // on the page.
+      blocks() {
+        const isFolded = document.querySelector('details:not([open])') !== null;
+        return Array.from(document.querySelectorAll(isFolded ? `[data-line]:not(${this.folded}, ${this.folded} *)` : '[data-line]'));
+      },
+      folded: 'details:not([open]) > :not(summary:first-of-type)',
+      // Opens what an element is folded away in.
+      reveal(element) {
+        for (let el = element?.parentElement; el; el = el.parentElement) { if (el.localName === 'details') el.open = true; }
+      },
+      // A heading is somewhere to go to, even one that's folded away.
+      revealHeading(line) { this.reveal(document.querySelector(`:is(h1, h2, h3, h4, h5, h6)[data-line="${line}"]`)); },
       // A CSV table's header row stays at the top, over the rows scrolled under it.
       headerHeight() {
         const header = document.querySelector('.csv thead');
         return header ? header.getBoundingClientRect().height : 0;
       },
       scrollToLine(line) {
+        this.revealHeading(line);
         let target = null;
         const blocks = this.blocks();
         for (const el of blocks) { if (+el.dataset.line <= line) target = el; else break; }
@@ -568,6 +694,7 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
         if (!target || target === blocks[0]) window.scrollTo(0, 0);
         else if (header) window.scrollTo(window.scrollX, window.scrollY + target.getBoundingClientRect().top - header);
         else target.scrollIntoView({ block: 'start' });
+        this.settle();
       },
       topLine() {
         // At the top, the source starts from its first line too, not the first block's.
@@ -575,8 +702,132 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
         const top = this.headerHeight() + 1;
         for (const el of this.blocks()) { if (el.getBoundingClientRect().bottom > top) return +el.dataset.line; }
         return 1;
+      },
+
+      // Scrolling with the editor beside the preview; see PreviewScrollSync.
+
+      // The place at the end of the text: PreviewScrollSync.end(lineCount:).
+      end: 1,
+      // Where Based last scrolled the page to, to tell that from the user's scrolling.
+      settled: 0,
+      // What's at the top, which stays there when the page is resized and wraps anew.
+      topPlace: 0,
+      settle() {
+        this.settled = window.scrollY;
+        this.topPlace = this.placeAt(window.scrollY);
+      },
+      didResize() {
+        window.scrollTo(window.scrollX, this.heightOf(this.topPlace));
+        this.settled = window.scrollY;
+      },
+      height() { return document.documentElement.scrollHeight; },
+      // The blocks on either side of a place, as [source line, distance from the top]:
+      // from the last block for which `isBefore`, to the first one on a later line.
+      span(isBefore) {
+        const blocks = this.blocks();
+        const at = el => [+el.dataset.line, el.getBoundingClientRect().top + window.scrollY];
+        let low = 0, high = blocks.length;
+        while (low < high) {
+          const middle = (low + high) >> 1;
+          if (isBefore(...at(blocks[middle]))) low = middle + 1; else high = middle;
+        }
+        const start = low > 0 ? at(blocks[low - 1]) : [0, 0];
+        while (low < blocks.length && +blocks[low].dataset.line <= start[0]) low++;
+        return [start, low < blocks.length ? at(blocks[low]) : [Math.max(this.end, start[0] + 1), this.height()]];
+      },
+      placeAt(y) {
+        const [[line, top], [nextLine, nextTop]] = this.span((_, top) => top <= y);
+        return line + (nextTop > top ? Math.min((y - top) / (nextTop - top), 1) : 0) * (nextLine - line);
+      },
+      heightOf(place) {
+        const [[line, top], [nextLine, nextTop]] = this.span(line => line <= place);
+        return top + Math.min((place - line) / (nextLine - line), 1) * (nextTop - top);
+      },
+      sync(place, end) {
+        this.end = end;
+        const y = this.heightOf(place) - window.innerHeight * place / end;
+        // Not for a rounding error, when it's the editor that has followed the page.
+        if (Math.abs(y - window.scrollY) > 1.5) window.scrollTo(window.scrollX, y);
+        this.settle();
+      },
+      place() {
+        // The one as far down the window as it is down the text.
+        let low = 0, high = 1;
+        for (let i = 0; i < 16; i++) {
+          const middle = (low + high) / 2;
+          if (this.placeAt(window.scrollY + window.innerHeight * middle) / this.end > middle) low = middle; else high = middle;
+        }
+        return this.placeAt(window.scrollY + window.innerHeight * high);
+      },
+      didScroll() {
+        if (Math.abs(window.scrollY - this.settled) < 2) return;
+        this.settle();
+        this.report();
+      },
+      report() { window.webkit.messageHandlers.basedScroll?.postMessage(this.place()); },
+      goToLine(line) {
+        this.scrollToLine(line);
+        this.report();
+      },
+
+      // Whether each <details> is open in the source, whatever has been clicked since.
+      written: new WeakMap(),
+      noteFolds(root) {
+        for (const el of root.querySelectorAll('details')) { if (!this.written.has(el)) this.written.set(el, el.open); }
+      },
+      // Folds what's in a new block as in the old one it takes the place of, except
+      // where the source now says otherwise.
+      keepFolds(from, to) {
+        const details = node => node.nodeType === Node.ELEMENT_NODE
+          ? [...(node.localName === 'details' ? [node] : []), ...node.querySelectorAll('details')] : [];
+        const old = details(from), fresh = details(to);
+        fresh.forEach((el, i) => {
+          const written = this.written.get(el);
+          el.open = old.length === fresh.length && this.written.get(old[i]) === written ? old[i].open : written;
+        });
+      },
+
+      // Puts in the blocks that differ, and leaves the ones before and after them.
+      update(body, css) {
+        const style = document.querySelector('head > style');
+        if (style.textContent !== css) style.textContent = css;
+        const article = document.querySelector('article');
+        const template = document.createElement('template');
+        template.innerHTML = body;
+        this.noteFolds(template.content);
+        const old = Array.from(article.childNodes), fresh = Array.from(template.content.childNodes);
+        const lined = node => node.nodeType === Node.ELEMENT_NODE
+          ? [node, ...node.querySelectorAll('[data-line]')].filter(el => el.dataset.line) : [];
+        // The same but for its place in the source, which the old one takes on.
+        const matches = (a, b) => {
+          this.keepFolds(a, b);
+          const from = lined(b), to = lined(a);
+          if (from.length !== to.length) return false;
+          const lines = to.map(el => el.dataset.line);
+          to.forEach((el, i) => { el.dataset.line = from[i].dataset.line; });
+          if (a.isEqualNode(b)) return true;
+          to.forEach((el, i) => { el.dataset.line = lines[i]; });
+          return false;
+        };
+        let start = 0, end = 0;
+        const shared = Math.min(old.length, fresh.length);
+        while (start < shared && matches(old[start], fresh[start])) start++;
+        while (end < shared - start && matches(old[old.length - 1 - end], fresh[fresh.length - 1 - end])) end++;
+        // Blocks that were edited, and not added or removed.
+        if (old.length === fresh.length) {
+          for (let i = start; i < old.length - end; i++) this.keepFolds(old[i], fresh[i]);
+        }
+        const next = old[old.length - end] ?? null;
+        for (const node of old.slice(start, old.length - end)) node.remove();
+        for (const node of fresh.slice(start, fresh.length - end)) article.insertBefore(node, next);
+        this.settle();
       }
     };
+    based.noteFolds(document);
+    // Folding moves everything below it. The event doesn't bubble.
+    document.addEventListener('toggle', () => { based.topPlace = based.placeAt(window.scrollY); }, true);
+    window.addEventListener('scroll', () => based.didScroll(), { passive: true });
+    window.addEventListener('resize', () => based.didResize());
     """
 }
 
@@ -584,11 +835,12 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
 /// `onType` is set.
 final class PreviewWebView: WKWebView {
     var onType: ((String) -> Void)?
+    var onEscape: (() -> Bool)?
 
     /// When the user last clicked in the page or pressed Return there. A link the page's own script activates
     /// (`a.click()`) is reported to the navigation delegate just like a click, so a link opens outside the preview
     /// only this soon after a real one: a script can then act only while the user acts, as a browser's pop-up rule
-    /// allows (ac/security, preview review S1).
+    /// allows.
     private var lastUserActivation = Date.distantPast
     var isUserActivationRecent: Bool { Date().timeIntervalSince(lastUserActivation) < 1 }
 
@@ -604,6 +856,7 @@ final class PreviewWebView: WKWebView {
 
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 36 || event.keyCode == 76 { lastUserActivation = Date() }  // Return, Enter
+        if event.keyCode == 53, onEscape?() == true { return }  // Escape
         // ⌃N / ⌃P scroll by a line, as ↓ / ↑ do: the arrows are not the only way.
         if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .control,
            let key = event.charactersIgnoringModifiers?.lowercased(), key == "n" || key == "p" {

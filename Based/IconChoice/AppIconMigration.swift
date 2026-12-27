@@ -5,7 +5,7 @@ import Foundation
 ///
 /// Before the icon had four settings, the one `appIconDesign` (paper,
 /// black, graphite, orange, purple, classic) was a theme and a cursor color together. `appIconWeight` stays. Classic,
-/// dropped since (ac, 2026-11-26), becomes the standard icon.
+/// dropped since, becomes the standard icon.
 enum AppIconMigration {
     static let legacyDesignKey = "appIconDesign"
 

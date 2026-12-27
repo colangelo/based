@@ -111,8 +111,10 @@ extension ProjectFileIndex {
     /// could lead out of the project).
     nonisolated static func scanFolders(root: URL) -> [QuickOpenItem] {
         let rootPath = root.path(percentEncoded: false).trimmingTrailingSlash
+        // The real folder, named from the project's own path below: see `scan(root:)`.
+        let walkedPath = GitRepository.canonicalPath(rootPath)
         guard let enumerator = FileManager().enumerator(
-            at: root,
+            at: URL(filePath: walkedPath, directoryHint: .isDirectory),
             includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
             options: [],
             errorHandler: { _, _ in true }
@@ -126,10 +128,10 @@ extension ProjectFileIndex {
         for case let url as URL in enumerator {
             if Task.isCancelled { return [] }
             let path = url.path(percentEncoded: false).trimmingTrailingSlash
-            guard path.hasPrefix(rootPath + "/") else { continue }
+            guard path.hasPrefix(walkedPath + "/") else { continue }
             let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
             guard values?.isSymbolicLink != true, values?.isDirectory == true else { continue }
-            let relative = String(path.dropFirst(rootPath.count + 1))
+            let relative = String(path.dropFirst(walkedPath.count + 1))
             let parent = relative.lastIndex(of: "/").map { String(relative[..<$0]) } ?? ""
             let rules = rulesByFolder[parent] ?? rootRules
             if skippedFolders.contains(url.lastPathComponent) || rules.isIgnored(relative, isDirectory: true) {
@@ -138,7 +140,7 @@ extension ProjectFileIndex {
             }
             rulesByFolder[relative] = rules.adding(GitIgnoreFile(base: relative, url: url.appending(path: ".gitignore")))
             // The tree's form of a folder URL: a trailing slash.
-            folders.append(QuickOpenItem(url: URL(filePath: path, directoryHint: .isDirectory), path: relative))
+            folders.append(QuickOpenItem(url: URL(filePath: rootPath + "/" + relative, directoryHint: .isDirectory), path: relative))
             if folders.count >= maxFiles { break }
         }
         folders.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }

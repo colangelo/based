@@ -7,7 +7,7 @@
 /// So the preview counts the depth of cmark's own tree first (`depth(_:)`, in MarkdownNestingDepth.swift), and
 /// converts and walks it on a thread with a large stack.
 nonisolated enum MarkdownNesting {
-    /// The deepest tree a preview renders, counting the document as 1. Of 11,693 Markdown files on ac's Macs the
+    /// The deepest tree a preview renders, counting the document as 1. Of 11,693 real Markdown files the
     /// deepest was 24 and most were 5 to 8; a table's body adds one level in swift-markdown's tree.
     static let limit = 200
 

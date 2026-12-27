@@ -64,7 +64,7 @@ nonisolated enum FoldingRegions {
         guard length > 0 else { return [] }
         var units = [unichar](repeating: 0, count: length)
         text.getCharacters(&units, range: NSRange(location: 0, length: length))
-        let lines = Lines(units)
+        let lines = TextLines(units)
         guard lines.starts.count > 2 || (lines.starts.count == 2 && lines.starts[1] < length) else { return [] }
 
         let literals = tokens.filter { token in
@@ -113,7 +113,7 @@ nonisolated enum FoldingRegions {
     }
 
     /// The lines of each pair of brackets that's on two of them.
-    private static func bracketPairs(_ units: [unichar], isLiteral: [Bool], lines: Lines) -> [(open: Int, close: Int)] {
+    private static func bracketPairs(_ units: [unichar], isLiteral: [Bool], lines: TextLines) -> [(open: Int, close: Int)] {
         var pairs: [(open: Int, close: Int)] = []
         var open: [(closer: unichar, line: Int)] = []
         var line = 0
@@ -139,7 +139,7 @@ nonisolated enum FoldingRegions {
     /// Each line followed by deeper ones, with the last of those. Blank lines don't end
     /// a block, and those after it aren't part of it.
     private static func indentedBlocks(
-        _ units: [unichar], isLiteral: [Bool], lines: Lines, tabWidth: Int
+        _ units: [unichar], isLiteral: [Bool], lines: TextLines, tabWidth: Int
     ) -> [(header: Int, last: Int)] {
         var blocks: [(header: Int, last: Int)] = []
         var open: [(line: Int, indent: Int, hasDeeper: Bool)] = []
@@ -196,38 +196,38 @@ nonisolated enum FoldingRegions {
         }
         return result
     }
+}
 
-    /// Where each line starts, with the line endings the line numbers count.
-    private struct Lines {
-        var starts = [0]
+/// Where each line starts, with the line endings the line numbers count.
+nonisolated struct TextLines: Sendable {
+    var starts = [0]
 
-        init(_ units: [unichar]) {
-            for (offset, unit) in units.enumerated() {
-                if unit == 0x0A || (unit == 0x0D && !(offset + 1 < units.count && units[offset + 1] == 0x0A)) {
-                    starts.append(offset + 1)
-                }
+    init(_ units: [unichar]) {
+        for (offset, unit) in units.enumerated() {
+            if unit == 0x0A || (unit == 0x0D && !(offset + 1 < units.count && units[offset + 1] == 0x0A)) {
+                starts.append(offset + 1)
             }
         }
+    }
 
-        func index(of offset: Int) -> Int {
-            var low = 0
-            var high = starts.count - 1
-            while low < high {
-                let mid = (low + high + 1) / 2
-                if starts[mid] <= offset { low = mid } else { high = mid - 1 }
-            }
-            return low
+    func index(of offset: Int) -> Int {
+        var low = 0
+        var high = starts.count - 1
+        while low < high {
+            let mid = (low + high + 1) / 2
+            if starts[mid] <= offset { low = mid } else { high = mid - 1 }
         }
+        return low
+    }
 
-        /// Whether only spaces are left on the line from `offset`.
-        func isBlank(from offset: Int, in units: [unichar]) -> Bool {
-            guard offset < units.count else { return true }
-            for unit in units[offset...] {
-                if unit == 0x0A || unit == 0x0D { return true }
-                if unit != 0x20 && unit != 0x09 { return false }
-            }
-            return true
+    /// Whether only spaces are left on the line from `offset`.
+    func isBlank(from offset: Int, in units: [unichar]) -> Bool {
+        guard offset < units.count else { return true }
+        for unit in units[offset...] {
+            if unit == 0x0A || unit == 0x0D { return true }
+            if unit != 0x20 && unit != 0x09 { return false }
         }
+        return true
     }
 }
 

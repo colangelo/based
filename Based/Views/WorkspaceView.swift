@@ -148,6 +148,9 @@ extension WorkspaceWindow {
             model.keepsWindowFrame = true
             model.adoptTabs(of: scratch)
             model.isSidebarVisible = scratch.isSidebarVisible
+            model.isRightSidebarVisible = scratch.isRightSidebarVisible
+            model.rightSidebarMode = scratch.rightSidebarMode
+            model.rightSidebarWidth = scratch.rightSidebarWidth
             let wasKey = KeyWorkspace.shared.current === scratch
             scratch.close()
             workspace = model
@@ -164,6 +167,8 @@ enum WorkspaceLayout {
     static let titleBarHeight: CGFloat = 36
     /// Room for the traffic lights when the sidebar is hidden.
     static let trafficLightsWidth: CGFloat = 78
+    /// The terminal's and the right sidebar's buttons, in the window's other top corner. A reader window has no terminal.
+    static func trailingButtonsWidth(isReader: Bool) -> CGFloat { isReader ? 26 : 52 }
     /// Smallest corner radius of the editor card; corners near the window's are concentric with it.
     static let cardCornerRadius: CGFloat = 10
     static let cardInset: CGFloat = 6
@@ -172,9 +177,14 @@ enum WorkspaceLayout {
     static let sidebarWidthRange: ClosedRange<Double> = 220...480
     /// The width last set in any window, where a new window's sidebar starts.
     static let lastSidebarWidthKey = "sidebarWidth"
+    static let rightSidebarWidthRange: ClosedRange<Double> = 220...480
+    static let lastRightSidebarWidthKey = "rightSidebarWidth"
     static let editorMinWidth: CGFloat = 420
-    /// Fits the narrowest sidebar beside the narrowest editor.
-    static let windowMinWidth: CGFloat = sidebarWidthRange.lowerBound + editorMinWidth
+    /// Fits the narrowest sidebar beside the narrowest editor, and the right sidebar
+    /// too while it's shown.
+    static func windowMinWidth(withRightSidebar: Bool) -> CGFloat {
+        sidebarWidthRange.lowerBound + editorMinWidth + (withRightSidebar ? rightSidebarWidthRange.lowerBound : 0)
+    }
     static let terminalHeightRange: ClosedRange<Double> = 100...1200
     /// What the terminal card leaves of the editor card at the least.
     static let minimumEditorHeight: CGFloat = 120
@@ -191,6 +201,7 @@ enum WorkspaceLayout {
 struct WorkspaceView: View {
     @Bindable var workspace: WorkspaceModel
     @State private var dragStartWidth: Double?
+    @State private var dragStartRightWidth: Double?
     @State private var windowWidth: CGFloat = 0
 
     var body: some View {
@@ -209,6 +220,29 @@ struct WorkspaceView: View {
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
             EditorArea(workspace: workspace)
+            if workspace.isRightSidebarVisible {
+                RightSidebar(workspace: workspace)
+                    .frame(width: shownRightSidebarWidth)
+                    // The outline is read while the sidebar slides in: its rows join in
+                    // where the sidebar is by then, not where it's going.
+                    .geometryGroup()
+                    // Below the title bar row, where the window's buttons are.
+                    .padding(.top, WorkspaceLayout.titleBarHeight)
+                    .overlay(alignment: .leading) { WindowColorSidebarDivider(workspace: workspace) }
+                    .overlay(alignment: .leading) { rightResizeHandle }
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        // Over the editor's tab row or the right sidebar, whichever is in the corner, so
+        // that they stay in place when the sidebar comes and goes.
+        .overlay(alignment: .topTrailing) {
+            HStack(spacing: 0) {
+                // A reader window has no terminal.
+                if !workspace.isReader { TerminalToggleButton(workspace: workspace) }
+                RightSidebarToggleButton(workspace: workspace)
+            }
+            .frame(width: WorkspaceLayout.trailingButtonsWidth(isReader: workspace.isReader), height: WorkspaceLayout.titleBarHeight)
+            .padding(.trailing, WorkspaceLayout.cardInset + 4)
         }
         .ignoresSafeArea(.container, edges: .top)
         .overlay {
@@ -222,7 +256,9 @@ struct WorkspaceView: View {
                 MovePickerOverlay(workspace: workspace)
             }
         }
-        .frame(minWidth: WorkspaceLayout.windowMinWidth, minHeight: 400)
+        .frame(
+            minWidth: WorkspaceLayout.windowMinWidth(withRightSidebar: workspace.isRightSidebarVisible), minHeight: 400
+        )
         .windowColorDecoration(workspace)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
         .containerBackground(for: .window) {
@@ -238,18 +274,57 @@ struct WorkspaceView: View {
         }
     }
 
-    /// The widest the sidebar can be while the editor keeps its minimum width.
+    /// The widest the sidebar can be while the editor keeps its minimum width, and the
+    /// right sidebar its own.
     private var widestSidebar: Double {
-        let range = WorkspaceLayout.sidebarWidthRange
+        widest(
+            WorkspaceLayout.sidebarWidthRange,
+            beside: workspace.isRightSidebarVisible ? WorkspaceLayout.rightSidebarWidthRange.lowerBound : 0
+        )
+    }
+
+    private var widestRightSidebar: Double {
+        widest(WorkspaceLayout.rightSidebarWidthRange, beside: workspace.isSidebarVisible ? shownSidebarWidth : 0)
+    }
+
+    private func widest(_ range: ClosedRange<Double>, beside other: Double) -> Double {
         // Before the first layout pass there's no width to go by.
         guard windowWidth > 0 else { return range.upperBound }
-        return min(max(windowWidth - WorkspaceLayout.editorMinWidth, range.lowerBound), range.upperBound)
+        return min(max(windowWidth - WorkspaceLayout.editorMinWidth - other, range.lowerBound), range.upperBound)
     }
 
     /// The stored width, narrowed while the window is too small for it. The stored
     /// width is kept, so the sidebar grows back when the window does.
     private var shownSidebarWidth: Double {
         min(max(workspace.sidebarWidth, WorkspaceLayout.sidebarWidthRange.lowerBound), widestSidebar)
+    }
+
+    private var shownRightSidebarWidth: Double {
+        min(max(workspace.rightSidebarWidth, WorkspaceLayout.rightSidebarWidthRange.lowerBound), widestRightSidebar)
+    }
+
+    /// The same strip as the sidebar's, on the right sidebar's leading edge.
+    private var rightResizeHandle: some View {
+        Color.clear
+            .frame(width: 8)
+            .contentShape(.rect)
+            .offset(x: -4)
+            .pointerStyle(.frameResize(position: .leading))
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { value in
+                        let start = dragStartRightWidth ?? shownRightSidebarWidth
+                        dragStartRightWidth = start
+                        let proposed = start - value.translation.width
+                        workspace.rightSidebarWidth = min(
+                            max(proposed, WorkspaceLayout.rightSidebarWidthRange.lowerBound), widestRightSidebar
+                        )
+                    }
+                    .onEnded { _ in
+                        dragStartRightWidth = nil
+                        UserDefaults.standard.set(workspace.rightSidebarWidth, forKey: WorkspaceLayout.lastRightSidebarWidthKey)
+                    }
+            )
     }
 
     /// Invisible strip on the sidebar's trailing edge that resizes it.
@@ -292,7 +367,7 @@ struct SettingsButton: View {
         }
         .buttonStyle(.titleBarIcon)
         .foregroundStyle(.secondary)
-        .help(KeybindSettings.shared.help("Settings", for: FixedKeyCommand.settings))
+        .hint(KeybindSettings.shared.help("Settings", for: FixedKeyCommand.settings))
         .accessibilityLabel("Settings")
     }
 
@@ -318,32 +393,64 @@ struct SidebarToggleButton: View {
         // Same icon style as the Collapse and Search buttons in the sidebar header.
         .buttonStyle(.titleBarIcon)
         .foregroundStyle(.secondary)
-        .help(KeybindSettings.shared.help(workspace.isSidebarVisible ? "Hide Sidebar" : "Show Sidebar", for: .toggleSidebar))
+        .hint(KeybindSettings.shared.help(workspace.isSidebarVisible ? "Hide Sidebar" : "Show Sidebar", for: .toggleSidebar))
+    }
+}
+
+struct RightSidebarToggleButton: View {
+    let workspace: WorkspaceModel
+
+    var body: some View {
+        Button {
+            if workspace.isRightSidebarVisible {
+                workspace.hideRightSidebar()
+            } else {
+                workspace.showRightSidebar(workspace.rightSidebarMode)
+            }
+        } label: {
+            Image(systemName: "sidebar.right")
+        }
+        .buttonStyle(.titleBarIcon)
+        .foregroundStyle(.secondary)
+        .hint(KeybindSettings.shared.help(
+            workspace.isRightSidebarVisible ? "Hide Right Sidebar" : "Show Right Sidebar", for: .toggleRightSidebar
+        ))
+        .accessibilityLabel("Right Sidebar")
     }
 }
 
 /// A plain icon button for the title bar row that shows a soft rounded fill under
 /// the pointer, darker while pressed, like the toolbar buttons of system apps.
 struct TitleBarIconButtonStyle: ButtonStyle {
+    /// Whether what the button switches to is what's showing: it keeps the fill, which
+    /// gets a little darker under the pointer.
+    var isOn = false
     /// The size of the button and of the fill under the pointer.
     var size = CGSize(width: 26, height: 22)
     var cornerRadius: CGFloat = 6
 
     func makeBody(configuration: Configuration) -> some View {
-        IconLabel(configuration: configuration, size: size, cornerRadius: cornerRadius)
+        IconLabel(configuration: configuration, isOn: isOn, size: size, cornerRadius: cornerRadius)
     }
 
     private struct IconLabel: View {
         let configuration: Configuration
+        let isOn: Bool
         let size: CGSize
         let cornerRadius: CGFloat
         @State private var isHovering = false
+
+        private var fillOpacity: Double {
+            if configuration.isPressed { return isOn ? 0.17 : 0.14 }
+            if isHovering { return isOn ? 0.12 : 0.08 }
+            return isOn ? 0.08 : 0
+        }
 
         var body: some View {
             configuration.label
                 .frame(width: size.width, height: size.height)
                 .background(
-                    Color.primary.opacity(configuration.isPressed ? 0.14 : isHovering ? 0.08 : 0),
+                    Color.primary.opacity(fillOpacity),
                     in: .rect(cornerRadius: cornerRadius, style: .continuous)
                 )
                 .contentShape(.rect(cornerRadius: cornerRadius, style: .continuous))
@@ -355,6 +462,9 @@ struct TitleBarIconButtonStyle: ButtonStyle {
 
 extension ButtonStyle where Self == TitleBarIconButtonStyle {
     static var titleBarIcon: TitleBarIconButtonStyle { TitleBarIconButtonStyle() }
+
+    /// The same, for a button that shows whether it's on.
+    static func titleBarIcon(isOn: Bool) -> TitleBarIconButtonStyle { TitleBarIconButtonStyle(isOn: isOn) }
 
     /// The same, at the size of the status bar's text.
     static var statusBarIcon: TitleBarIconButtonStyle {

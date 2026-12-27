@@ -8,13 +8,25 @@ import Markdown
 /// inline formatting in headings, gives headings `id`s for `#anchor` links, colors
 /// fenced code with Based's syntax highlighter, and tags each block with
 /// `data-line` (its 1-based source line) so the preview can scroll to, and report,
-/// a position in the source. Mermaid sequence diagrams are drawn (see `SequenceDiagram`).
+/// a position in the source. Mermaid sequence diagrams are drawn (see `SequenceDiagram`),
+/// `[[wikilinks]]` are links (see `WikiLink`), and block quotes that start with
+/// `[!NOTE]` are callouts (see `Callout`).
 nonisolated struct MarkdownHTMLRenderer: MarkupWalker {
     private(set) var result = ""
     private var usedAnchors: [String: Int] = [:]
     private var tableAlignments: [Table.ColumnAlignment?] = []
     private var inTableHead = false
     private var column = 0
+    private var isInLink = false
+    /// Lines with a `\[[`, which is there to be read, not followed. The parsed text no
+    /// longer has the backslash.
+    private var linesWithEscapedBrackets: Set<Int> = []
+    /// Likewise lines with a `\[!`, which doesn't make a callout.
+    private var linesWithEscapedMarkers: Set<Int> = []
+    /// Likewise lines with a `\[ ]` or `\[x]`, which doesn't make a task.
+    private var linesWithEscapedCheckboxes: Set<Int> = []
+    /// The next text starts with a `[ ]` that's been drawn as a checkbox.
+    private var skipsCheckbox = false
     /// The document's sequence diagrams, drawn before the walk, by their code.
     private var diagrams: [String: SequenceDiagram] = [:]
 
@@ -38,11 +50,47 @@ nonisolated struct MarkdownHTMLRenderer: MarkupWalker {
             var renderer = MarkdownHTMLRenderer()
             renderer.result = head
             renderer.diagrams = diagrams
+            renderer.noteEscapes(in: body)
             if let document = parsed.document { renderer.visit(document) }
             // The last reference, so the tree is freed here and not on the caller's stack.
             parsed.document = nil
             return renderer.result
         }
+    }
+
+    /// Finds the 1-based lines of `markdown` with an escaped bracket or exclamation mark.
+    private mutating func noteEscapes(in markdown: String) {
+        guard markdown.contains("\\[") || markdown.contains("[\\!") else { return }
+        let lines = markdown.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" || $0 == "\r" }
+        for (index, line) in lines.enumerated() where line.contains("\\") {
+            if line.contains("\\[[") || line.contains("[\\[") { linesWithEscapedBrackets.insert(index + 1) }
+            if line.contains("\\[!") || line.contains("[\\!") { linesWithEscapedMarkers.insert(index + 1) }
+            if ["\\[ ]", "\\[x]", "\\[X]"].contains(where: line.contains) { linesWithEscapedCheckboxes.insert(index + 1) }
+        }
+    }
+
+    /// The 1-based source line of the first heading called `title`, as far as their
+    /// anchors tell them apart. Parsed and walked as a preview is, off the main actor and within the same limits.
+    static func line(ofHeading title: String, in markdown: String) async -> Int? {
+        let wanted = slug(of: title)
+        guard !wanted.isEmpty else { return nil }
+        return await Task.detached(priority: .userInitiated) { () -> Int? in
+            let body = MarkdownFrontmatter.split(markdown)?.body ?? markdown
+            guard MarkdownNesting.depth(body) <= MarkdownNesting.limit else { return nil }
+            return await onLargeStack {
+                func line(in markup: Markup) -> Int? {
+                    for child in markup.children {
+                        if let heading = child as? Heading {
+                            if slug(of: heading.plainText) == wanted { return heading.range?.lowerBound.line }
+                        } else if child is BlockMarkup, let line = line(in: child) {
+                            return line
+                        }
+                    }
+                    return nil
+                }
+                return line(in: Document(parsing: body))
+            }
+        }.value
     }
 
     /// A document between its parse and its walk, which both run on a large stack, as must the free.
@@ -57,7 +105,7 @@ nonisolated struct MarkdownHTMLRenderer: MarkupWalker {
     }
 
     /// Runs `work` on a thread of its own with a stack of `MarkdownNesting.stackSize`.
-    private static func onLargeStack<Result: Sendable>(_ work: @escaping @Sendable () -> Result) async -> Result {
+    static func onLargeStack<Result: Sendable>(_ work: @escaping @Sendable () -> Result) async -> Result {
         await withCheckedContinuation { continuation in
             let thread = Thread { continuation.resume(returning: work()) }
             thread.stackSize = MarkdownNesting.stackSize
@@ -95,9 +143,58 @@ nonisolated struct MarkdownHTMLRenderer: MarkupWalker {
     }
 
     mutating func visitBlockQuote(_ blockQuote: BlockQuote) {
+        guard !visitCallout(blockQuote) else { return }
         result += "<blockquote\(line(blockQuote))>\n"
         descendInto(blockQuote)
         result += "</blockquote>\n"
+    }
+
+    /// Whether the quote is a callout, which is then drawn.
+    private mutating func visitCallout(_ blockQuote: BlockQuote) -> Bool {
+        // The quote's line, as a paragraph right above a table doesn't know its own.
+        guard let paragraph = blockQuote.child(at: 0) as? Paragraph,
+              let firstLine = (paragraph.range ?? blockQuote.range)?.lowerBound.line,
+              !linesWithEscapedMarkers.contains(firstLine) else { return false }
+        // The marker and the title are the paragraph's first line, the marker in plain text.
+        let inlines = Array(paragraph.children)
+        let titleLine = inlines.prefix { !($0 is SoftBreak || $0 is LineBreak) }
+        let plain = titleLine.prefix { $0 is Text }.compactMap { $0 as? Text }
+        guard let (callout, title) = Callout.parse(plain.map(\.string).joined()) else { return false }
+        let formattedTitle = titleLine.dropFirst(plain.count)
+        let opening = inlines.dropFirst(titleLine.count + 1)
+        let blocks = Array(blockQuote.children.dropFirst())
+
+        // With nothing under the title there's nothing to fold.
+        let folding = opening.isEmpty && blocks.isEmpty ? nil : callout.folding
+        let tag = folding == nil ? "div" : "details"
+        let titleTag = folding == nil ? "div" : "summary"
+        result += "<\(tag) class=\"callout \(callout.kind.color)\"\(line(blockQuote))\(folding == .open ? " open" : "")>"
+        result += "<\(titleTag) class=\"callout-title\">\(Self.icon(callout.kind.iconPath))<span>"
+        if title.isEmpty, formattedTitle.isEmpty {
+            result += Self.escape(callout.defaultTitle)
+        } else {
+            visitText(title, line: firstLine)
+            for child in formattedTitle { visit(child) }
+        }
+        result += "</span>"
+        if folding != nil { result += Self.icon("M6 3.5l4.5 4.5l-4.5 4.5", class: "chevron") }
+        result += "</\(titleTag)>\n"
+        if !opening.isEmpty || !blocks.isEmpty {
+            result += "<div class=\"callout-body\">\n"
+            if let first = opening.first {
+                result += "<p\(line(first))>"
+                for child in opening { visit(child) }
+                result += "</p>\n"
+            }
+            for block in blocks { visit(block) }
+            result += "</div>"
+        }
+        result += "</\(tag)>\n"
+        return true
+    }
+
+    private static func icon(_ path: String, class name: String = "icon") -> String {
+        "<svg class=\"\(name)\" viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"\(path)\"/></svg>"
     }
 
     mutating func visitCodeBlock(_ codeBlock: CodeBlock) {
@@ -137,7 +234,9 @@ nonisolated struct MarkdownHTMLRenderer: MarkupWalker {
     }
 
     mutating func visitListItem(_ listItem: ListItem) {
-        if let checkbox = listItem.checkbox {
+        let quoted = quotedCheckbox(of: listItem)
+        skipsCheckbox = quoted != nil
+        if let checkbox = listItem.checkbox ?? quoted {
             result += "<li class=\"task\"\(line(listItem))><input type=\"checkbox\" disabled"
             result += checkbox == .checked ? " checked" : ""
             result += " /> "
@@ -146,6 +245,19 @@ nonisolated struct MarkdownHTMLRenderer: MarkupWalker {
         }
         descendInto(listItem)
         result += "</li>\n"
+    }
+
+    /// The checkbox of a task in a block quote or a callout. The parser finds one only
+    /// where nothing but spaces comes before the item, not a `>`.
+    private func quotedCheckbox(of listItem: ListItem) -> Checkbox? {
+        guard listItem.checkbox == nil, let text = (listItem.child(at: 0) as? Paragraph)?.child(at: 0) as? Text,
+              let line = listItem.range?.lowerBound.line, !linesWithEscapedCheckboxes.contains(line),
+              sequence(first: listItem as Markup, next: \.parent).contains(where: { $0 is BlockQuote }) else { return nil }
+        return switch text.string.prefix(4) {
+        case "[ ] ": .unchecked
+        case "[x] ", "[X] ": .checked
+        default: nil
+        }
     }
 
     // MARK: Tables
@@ -203,7 +315,24 @@ nonisolated struct MarkdownHTMLRenderer: MarkupWalker {
     // MARK: Inlines
 
     mutating func visitText(_ text: Text) {
-        result += Self.escape(text.string)
+        let string = skipsCheckbox ? String(text.string.dropFirst(4)) : text.string
+        skipsCheckbox = false
+        visitText(string, line: text.range?.lowerBound.line)
+    }
+
+    private mutating func visitText(_ text: String, line: Int?) {
+        guard !isInLink, text.contains("[["), line.map({ !linesWithEscapedBrackets.contains($0) }) ?? true else {
+            result += Self.escape(text)
+            return
+        }
+        for piece in WikiLink.pieces(of: text) {
+            switch piece {
+            case .text(let string):
+                result += Self.escape(string)
+            case .link(let link):
+                result += "<a href=\"\(Self.escape(link.url?.absoluteString ?? ""))\">\(Self.escape(link.label))</a>"
+            }
+        }
     }
 
     mutating func visitEmphasis(_ emphasis: Emphasis) {
@@ -232,7 +361,9 @@ nonisolated struct MarkdownHTMLRenderer: MarkupWalker {
         result += "<a href=\"\(Self.escape(link.destination ?? ""))\""
         if let title = link.title, !title.isEmpty { result += " title=\"\(Self.escape(title))\"" }
         result += ">"
+        isInLink = true
         descendInto(link)
+        isInLink = false
         result += "</a>"
     }
 
@@ -260,16 +391,20 @@ nonisolated struct MarkdownHTMLRenderer: MarkupWalker {
         markup.range.map { " data-line=\"\($0.lowerBound.line)\"" } ?? ""
     }
 
-    /// GitHub-style heading anchors: lowercase, spaces to dashes, punctuation dropped,
-    /// with -1, -2… added to repeats.
+    /// GitHub-style heading anchors, with -1, -2… added to repeats.
     private mutating func anchor(for title: String) -> String {
-        let slug = String(title.lowercased().compactMap { character -> Character? in
-            if character.isLetter || character.isNumber || character == "-" || character == "_" { return character }
-            return character == " " ? "-" : nil
-        })
+        let slug = Self.slug(of: title)
         let count = usedAnchors[slug, default: 0]
         usedAnchors[slug] = count + 1
         return Self.escape(count == 0 ? slug : "\(slug)-\(count)")
+    }
+
+    /// Lowercase, spaces to dashes, punctuation dropped.
+    private static func slug(of title: String) -> String {
+        String(title.lowercased().compactMap { character -> Character? in
+            if character.isLetter || character.isNumber || character == "-" || character == "_" { return character }
+            return character == " " ? "-" : nil
+        })
     }
 
     static func escape(_ text: String) -> String {

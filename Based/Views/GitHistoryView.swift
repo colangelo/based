@@ -51,7 +51,7 @@ struct GitHistorySection: View {
                             .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
-                    .help("Show the Branch’s History")
+                    .hint("Show the Branch’s History")
                     .accessibilityLabel("Show the Branch’s History")
                 }
             } else {
@@ -142,6 +142,7 @@ private struct GitStashRow: View {
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .hint(isExpanded ? "Hide Files" : "Show Files")
             .accessibilityLabel(isExpanded ? "Hide Files" : "Show Files")
             Text(stash.commit.subject.isEmpty ? "(no message)" : stash.commit.subject)
                 .lineLimit(1)
@@ -165,7 +166,7 @@ private struct GitStashRow: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(isHovered ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
-            .help("Pop Stash: bring the changes back and remove the stash")
+            .hint("Pop Stash: bring the changes back and remove the stash")
             .accessibilityLabel("Pop Stash: \(stash.commit.subject)")
         }
         .font(.system(size: EditorSettings.shared.sidebarFontSize))
@@ -232,12 +233,13 @@ private struct GitCommitRow: View {
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .hint(isExpanded ? "Hide Details" : "Show Details")
             .accessibilityLabel(isExpanded ? "Hide Details" : "Show Details")
             Circle()
                 .fill(commit.isUnpushed ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
                 .frame(width: 6, height: 6)
                 .padding(.horizontal, 2)
-                .help(commit.isUnpushed ? "Not pushed yet" : "")
+                .hint(commit.isUnpushed ? "Not pushed yet" : "")
                 .accessibilityLabel(commit.isUnpushed ? "Not pushed yet" : "")
             Text(commit.subject.isEmpty ? "(no message)" : commit.subject)
                 .lineLimit(1)

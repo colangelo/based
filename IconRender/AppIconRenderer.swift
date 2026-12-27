@@ -1,7 +1,7 @@
 import AppKit
 
-// Draws the app icon from the choices in Settings › General › App Icon. Two designs: the sheet (#140, the house icon
-// family of ac/frontend#71: a page with a folded corner, a B and a cursor, in the theme's colors), and the letter (theme,
+// Draws the app icon from the choices in Settings › General › App Icon. Two designs: the sheet (#140, from the house
+// icon family: a page with a folded corner, a B and a cursor, in the theme's colors), and the letter (theme,
 // cursor color, letter weight, letter font: the squircle tile, the letter, an alpha-only mask per font and weight drawn
 // by `just icon-choices` and tinted with the theme's ink, and the cursor bar). This file is compiled into Based and
 // into its Dock tile plug-in (BasedDockTile), so both draw the same icon; it uses nothing else of the app.
@@ -36,7 +36,7 @@ enum AppIconTheme: String, CaseIterable, Identifiable {
 
 enum AppIconCursor: String, CaseIterable, Identifiable {
     case orange, yellow, purple, pink, blue
-    /// An old terminal's phosphor green (ac's #28F709) and a bright red.
+    /// An old terminal's phosphor green (#28F709) and a bright red.
     case green, red
 
     var id: Self { self }

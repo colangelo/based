@@ -63,7 +63,7 @@ private struct QuickOpenPanel: View {
                 Text("First \(ProjectFileIndex.maxFiles.formatted()) files")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .help("The project has more files than Quick Open lists.")
+                    .hint("The project has more files than Quick Open lists.")
             }
         }
         .padding(.horizontal, 14)

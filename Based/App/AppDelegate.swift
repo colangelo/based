@@ -11,6 +11,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // also drops Show Tab Bar and the like from the menus, whatever "Prefer tabs" says in System
         // Settings.
         NSWindow.allowsAutomaticWindowTabbing = false
+        // Most of Based's buttons are only an icon, and AppKit takes well over a second
+        // to show the hint that says what one does. In milliseconds; as a registered
+        // default, it gives way to one set for the whole Mac.
+        UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 400])
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

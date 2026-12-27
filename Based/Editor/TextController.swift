@@ -410,7 +410,7 @@ final class TextController: NSObject, NSTextViewDelegate {
         if clip.bounds.minX != -clip.contentInsets.left { scrollToLeftEdge(y: clip.bounds.minY) }
         let width = wrapWidth(forViewWidth: viewWidth)
         // Against the width in effect, not the one last set: something can reset it (the lines ran under
-        // the minimap again in a window of ac's, 0.6.8).
+        // the minimap again in one window, 0.6.8).
         guard abs(width - container.size.width) > 0.5 else { return }
         container.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
         textView.textLayoutManager?.textViewportLayoutController.layoutViewport()
@@ -542,6 +542,18 @@ final class TextController: NSObject, NSTextViewDelegate {
         }
     }
 
+    /// Moves the cursor to the 1-based `line` and scrolls it to the top of the editor,
+    /// with what it begins under it.
+    func goToSection(atLine line: Int, takesFocus: Bool = true) {
+        jumpWhenShown { [weak self] in
+            guard let self else { return }
+            // Opens any fold the line is in.
+            textView.placeCursor(at: offset(ofLine: line))
+            scroll(toTopPlace: Double(line))
+            if takesFocus { focus() }
+        }
+    }
+
     /// Selects `range` (a search match) and scrolls to it.
     func reveal(_ range: NSRange) {
         jumpWhenShown { [weak self] in
@@ -606,6 +618,128 @@ final class TextController: NSObject, NSTextViewDelegate {
         let frame = fragment.layoutFragmentFrame
         let midY = frame.minY + textView.textContainerOrigin.y + min(frame.height, 20) / 2
         setScrollY(midY - scrollView.contentView.bounds.height / 2)
+    }
+
+    // MARK: Scrolling with the preview
+
+    /// How far the editor is scrolled, as a place in the text that the preview beside
+    /// it can go to: see `PreviewScrollSync`. `nil` when all of the text fits.
+    var syncPosition: Double? {
+        guard maxScrollY > 0 else { return nil }
+        let height = scrollView.contentView.bounds.height
+        let end = Double(PreviewScrollSync.end(lineCount: lineCount))
+        // The place that is as far down the view as it is down the text.
+        var low = 0.0, high = 1.0
+        for _ in 0..<16 {
+            let middle = (low + high) / 2
+            if position(atY: scrollY + height * middle) / end > middle { low = middle } else { high = middle }
+        }
+        return position(atY: scrollY + height * high)
+    }
+
+    /// Scrolls to a `syncPosition` the preview has gone to.
+    func scroll(toSyncPosition position: Double) {
+        scrollUntilSettled { [self] in
+            y(atPosition: position) - scrollView.contentView.bounds.height * position / Double(PreviewScrollSync.end(lineCount: lineCount))
+        }
+    }
+
+    /// Scrolls to the height `target` gives. Text that hasn't been laid out has an
+    /// estimated height, and so has all that's under it: showing it there moves the
+    /// lines, and the view takes its new height only later. So it takes a few tries.
+    private func scrollUntilSettled(_ target: () -> CGFloat) {
+        for _ in 0..<4 {
+            if target() > maxScrollY - 1 { textView.sizeToFit() }
+            setScrollY(target())
+            if abs(min(max(target(), 0), maxScrollY) - scrollY) < 1 { return }
+        }
+    }
+
+    /// The place at the top of the view. Unlike the scroll position, it's still the same
+    /// text once the lines have wrapped to another width.
+    var topPlace: Double {
+        // The editor may be on its way to a line, as when it joins the preview.
+        pendingTopLine.map(Double.init) ?? position(atY: scrollY)
+    }
+
+    func scroll(toTopPlace place: Double) {
+        scrollUntilSettled { y(atPosition: place) }
+    }
+
+    private var resizeObserver: (any NSObjectProtocol)?
+
+    /// Keeps the text at the top of the view there through the change of size that's
+    /// about to come, as the preview takes its place beside the editor or leaves it.
+    func holdPlaceThroughResize() {
+        guard view.window != nil else { return }
+        let place = topPlace
+        let clipView = scrollView.contentView
+        clipView.postsFrameChangedNotifications = true
+        resizeObserver.map(NotificationCenter.default.removeObserver)
+        let observer = NotificationCenter.default.addObserver(
+            forName: NSView.frameDidChangeNotification, object: clipView, queue: nil
+        ) { [weak self] _ in
+            // Once the text has been laid out again for the new width.
+            DispatchQueue.main.async { self?.scroll(toTopPlace: place) }
+        }
+        resizeObserver = observer
+        // The size comes in several steps, and the lines settle after the last.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            NotificationCenter.default.removeObserver(observer)
+            guard let self, resizeObserver === observer else { return }
+            resizeObserver = nil
+            if view.window != nil { scroll(toTopPlace: place) }
+        }
+    }
+
+    /// The place at a height in the text view: a line and how far through it.
+    private func position(atY y: CGFloat) -> Double {
+        let top = textView.textContainerOrigin.y
+        if y < top { return Double(max(y, 0) / top) }
+        guard let layoutManager = textView.textLayoutManager,
+              let contentManager = layoutManager.textContentManager else { return 0 }
+        let last = lastLineMinY
+        if y >= last {
+            let rest = textView.frame.height - last
+            return Double(lineCount) + (rest > 0 ? 2 * Double(min((y - last) / rest, 1)) : 0)
+        }
+        guard let fragment = layoutManager.textLayoutFragment(for: CGPoint(x: 0, y: y - top)) else { return Double(lineCount) }
+        // A layout fragment is one paragraph, so one logical line however it wraps.
+        let line = lineNumber(at: contentManager.offset(from: layoutManager.documentRange.location, to: fragment.rangeInElement.location))
+        let frame = fragment.layoutFragmentFrame.offsetBy(dx: 0, dy: top)
+        return Double(line) + (frame.height > 0 ? Double(min((y - frame.minY) / frame.height, 1)) : 0)
+    }
+
+    /// The reverse, laying out the text down to there.
+    private func y(atPosition position: Double) -> CGFloat {
+        let top = textView.textContainerOrigin.y
+        if position < 1 { return top * max(position, 0) }
+        guard let layoutManager = textView.textLayoutManager,
+              let contentManager = layoutManager.textContentManager else { return 0 }
+        let start = layoutManager.documentRange.location
+        let line = min(Int(position), lineCount)
+        guard let location = contentManager.location(start, offsetBy: shared.folding.visibleOffset(for: offset(ofLine: line))),
+              let range = NSTextRange(location: start, end: location) else { return 0 }
+        layoutManager.ensureLayout(for: range)
+        if line == lineCount {
+            let last = lastLineMinY
+            return last + (textView.frame.height - last) * min((position - Double(line)) / 2, 1)
+        }
+        guard let frame = layoutManager.textLayoutFragment(for: location)?.layoutFragmentFrame else { return 0 }
+        return top + frame.minY + frame.height * (position - Double(line))
+    }
+
+    /// Where the last line starts. It counts for the margin under it too, up to
+    /// `PreviewScrollSync.end(lineCount:)`, as the last block of the preview does.
+    private var lastLineMinY: CGFloat {
+        guard let layoutManager = textView.textLayoutManager,
+              let contentManager = layoutManager.textContentManager else { return 0 }
+        let offset = shared.folding.visibleOffset(for: offset(ofLine: lineCount))
+        let location = contentManager.location(layoutManager.documentRange.location, offsetBy: offset)
+        // The empty line after a last line break has no fragment of its own.
+        let minY = location.flatMap { layoutManager.textLayoutFragment(for: $0) }?.layoutFragmentFrame.minY
+            ?? layoutManager.usageBoundsForTextContainer.maxY
+        return minY + textView.textContainerOrigin.y
     }
 
     private func focus() {
@@ -1079,7 +1213,7 @@ final class EditorScrollView: NSScrollView {
     }
 
     /// Releasing the window's edge after making it narrower than the longest line scrolled the text
-    /// sideways to its far end, its first characters under the gutter (ac's video, 0.11.3); what moves it
+    /// sideways to its far end, its first characters under the gutter (seen in 0.11.3); what moves it
     /// wasn't found offscreen. Resizing never scrolls sideways, so the text goes back to where it was,
     /// now and a turn later, and the log says when it had to.
     override func viewDidEndLiveResize() {
@@ -1110,7 +1244,7 @@ final class EditorScrollView: NSScrollView {
     override func tile() {
         // The left edge is at minus the gutter's width (see `TextController.scrollToLeftEdge`). A view scrolled
         // there before the gutter had its width (a new split pane, scrolled to its line as it appears) sat at
-        // x = 0 once the gutter came, its first characters under it (ac, 0.19.0). At the edge before, at the
+        // x = 0 once the gutter came, its first characters under it (seen in 0.19.0). At the edge before, at the
         // edge after.
         let clip = contentView
         let insetBefore = clip.contentInsets.left
@@ -1127,7 +1261,7 @@ final class EditorScrollView: NSScrollView {
         }
         let content = contentView.frame
         // Left of the vertical scroll bar wherever it really is (its frame), with a gap for an overlay bar
-        // growing under the pointer. Not from `scrollerStyle`: on ac's Mac it didn't match the bar on
+        // growing under the pointer. Not from `scrollerStyle`: on one Mac it didn't match the bar on
         // screen (0.6.6 still drew the minimap under it).
         // Always at least an overlay bar's room from the right edge too, for a hidden bar whose frame
         // may be stale or empty.
@@ -1141,7 +1275,7 @@ final class EditorScrollView: NSScrollView {
             : .zero
         // The horizontal bar keeps the full width the scroll view gives it, under the minimap as the text
         // is. Cut short at the minimap, its knob (sized for the full width) filled the shortened bar and
-        // the rest looked like track that couldn't be scrolled into (ac, 0.6.9).
+        // the rest looked like track that couldn't be scrolled into (seen in 0.6.9).
         onTile?()
     }
 

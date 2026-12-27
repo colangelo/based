@@ -94,7 +94,10 @@ nonisolated enum CodeStats {
     static func textCounts(_ text: String) -> TextCounts {
         var words = 0
         var inWord = false
+        var steps = 0
         for scalar in text.unicodeScalars {
+            steps += 1
+            if steps & 0xFFFF == 0, Task.isCancelled { break }
             let space = scalar.value < 128
                 ? scalar.value == 32 || (scalar.value >= 9 && scalar.value <= 13)
                 : scalar.properties.isWhitespace
@@ -149,7 +152,7 @@ nonisolated enum CodeStats {
     }
 
     private static func gitFiles(root: URL) -> [String]? {
-        // A folder whose git config runs programs is walked instead (ac/security#79).
+        // A folder whose git config runs programs is walked instead.
         guard Git.untrustedReason(for: root) == nil else { return nil }
         let git = Process()
         git.executableURL = URL(filePath: "/usr/bin/git")
@@ -166,9 +169,11 @@ nonisolated enum CodeStats {
     }
 
     private static func walkedFiles(root: URL) -> [String] {
-        guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil,
+        // The real folder: the enumerator lists nothing in one that is a link.
+        let folder = URL(filePath: GitRepository.canonicalPath(root.path(percentEncoded: false)), directoryHint: .isDirectory)
+        guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil,
                                                           options: [.skipsHiddenFiles]) else { return [] }
-        var prefix = root.standardizedFileURL.path(percentEncoded: false)
+        var prefix = folder.standardizedFileURL.path(percentEncoded: false)
         if !prefix.hasSuffix("/") { prefix += "/" }
         var paths: [String] = []
         while !Task.isCancelled, let url = walker.nextObject() as? URL {

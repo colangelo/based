@@ -219,8 +219,11 @@ nonisolated enum ProjectFileIndex {
         let rootPath = root.path(percentEncoded: false).trimmingTrailingSlash
         // Where a link's target lies is judged on real paths (a project under /tmp is under /private/tmp).
         let realRootPath = root.resolvingSymlinksInPath().path(percentEncoded: false).trimmingTrailingSlash
+        // The enumerator lists nothing in a folder that is itself a link, and names what it finds by its real path: so
+        // it gets the real folder, and what it finds is named from the project's own path again below.
+        let walkedPath = GitRepository.canonicalPath(rootPath)
         guard let enumerator = FileManager().enumerator(
-            at: root,
+            at: URL(filePath: walkedPath, directoryHint: .isDirectory),
             includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isRegularFileKey],
             options: [],
             errorHandler: { _, _ in true }
@@ -238,8 +241,8 @@ nonisolated enum ProjectFileIndex {
             if Task.isCancelled { return Listing() }
             // Folder URLs from the enumerator end in "/"; rules and keys expect none.
             let path = url.path(percentEncoded: false).trimmingTrailingSlash
-            guard path.hasPrefix(rootPath + "/") else { continue }
-            let relative = String(path.dropFirst(rootPath.count + 1))
+            guard path.hasPrefix(walkedPath + "/") else { continue }
+            let relative = String(path.dropFirst(walkedPath.count + 1))
             let name = url.lastPathComponent
             let parent = relative.lastIndex(of: "/").map { String(relative[..<$0]) } ?? ""
             let rules = rulesByFolder[parent] ?? rootRules
@@ -271,7 +274,7 @@ nonisolated enum ProjectFileIndex {
                 break
             }
             // Same form as the explorer tree's URLs, so tabs aren't opened twice.
-            let normalized = URL(filePath: path, directoryHint: .notDirectory)
+            let normalized = URL(filePath: rootPath + "/" + relative, directoryHint: .notDirectory)
             listing.items.append(QuickOpenItem(url: normalized, path: relative))
         }
         listing.items.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
