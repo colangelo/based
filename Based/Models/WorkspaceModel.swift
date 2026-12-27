@@ -2355,9 +2355,10 @@ final class WorkspaceModel {
             if target == buffer.url {
                 await goToHeading(of: link, in: buffer, pane: pane)
             } else {
+                let wasInView = buffers[target].flatMap { self.pane(showingPreviewOf: $0) } != nil
                 openLinkedFile(target, from: buffer, in: pane)
                 guard let linked = buffers[target], linked.previewFormat == .markdown else { return }
-                await goToHeading(of: link, in: linked, pane: focusedPane)
+                await goToHeading(of: link, in: linked, pane: focusedPane, comesIntoView: !wasInView)
             }
         }
     }
@@ -2367,7 +2368,8 @@ final class WorkspaceModel {
     }
 
     /// Goes to the heading a link names, if it does name one, in the preview, or in the text when that's what shows.
-    private func goToHeading(of link: WikiLink, in buffer: EditorBuffer, pane: PaneLayout.PaneID) async {
+    /// `comesIntoView`: its tab was only just brought there.
+    private func goToHeading(of link: WikiLink, in buffer: EditorBuffer, pane: PaneLayout.PaneID, comesIntoView: Bool = false) async {
         guard let heading = link.heading, let text = buffer.textController?.textView.string else { return }
         let line = await MarkdownHTMLRenderer.line(ofHeading: heading, in: text)
         // The tab may have been left, or closed, while a long note was read.
@@ -2377,9 +2379,17 @@ final class WorkspaceModel {
             return
         }
         if showsPreview(buffer, in: pane) {
-            if buffer.preview?.scroll(toLine: line) == false, viewMode(of: buffer, in: pane) == .sideBySide {
-                buffer.textController?.goToSection(atLine: line, takesFocus: false)
-            }
+            let isPageLoaded = buffer.preview?.scroll(toLine: line) ?? false
+            guard viewMode(of: buffer, in: pane) == .sideBySide, !isPageLoaded || comesIntoView else { return }
+            // The two sides are put beside each other as the tab comes into view, and the preview then goes to where
+            // the text is: that has to be there too (#145).
+            buffer.textController?.goToSection(atLine: line, takesFocus: false)
+            guard isPageLoaded else { return }
+            // The text places the preview by how far down the file it is, which can leave the heading just out of
+            // view: there once more, when the two have settled (`PreviewScrollSync` takes up to a quarter second).
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled, self.buffer(in: pane) === buffer, viewMode(of: buffer, in: pane) == .sideBySide else { return }
+            buffer.preview?.scroll(toLine: line)
         } else {
             buffer.textController?.goToLine(line)
         }

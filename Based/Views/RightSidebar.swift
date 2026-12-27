@@ -18,7 +18,9 @@ struct RightSidebar: View {
                 .padding(.horizontal, WorkspaceLayout.cardInset)
                 .padding(.bottom, 8)
 
-            Group {
+            // Not a `Group`: that hands its modifiers to whichever view is in it, and the keyboard would go with the
+            // view each time another takes its place, as when the outline has been read or another file comes (#145).
+            ZStack {
                 if let buffer = workspace.activeBuffer {
                     switch workspace.rightSidebarMode {
                     case .outline:
@@ -215,7 +217,8 @@ private struct OutlineView: View {
     }
 
     var body: some View {
-        Group {
+        // Not a `Group`, which would read the text again once the items are there (see `RightSidebar`).
+        ZStack {
             switch model.reading {
             case .items(let items) where !items.isEmpty: list(items)
             case .items:
