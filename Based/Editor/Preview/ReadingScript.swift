@@ -57,6 +57,11 @@ nonisolated enum ReadingScript {
       // Once the keyboard has got to where it's going. A frame taking it only shows as the window losing it.
       for (const event of ['focusin', 'focusout', 'focus', 'blur']) window.addEventListener(event, () => setTimeout(say, 0), true);
 
+      // Every link is followed by a click, also from Return and from its letter. WebKit goes to a place in the page
+      // without waiting for the answer on it, so asked for after that, the place would be the new one.
+      let clickedAt = null;
+      window.addEventListener('click', () => { clickedAt = scroller().scrollTop; }, true);
+
       let links = [], hints = null;
       const clear = () => { hints?.host.remove(); hints = null; links = []; };
       const isInView = el => {
@@ -97,6 +102,8 @@ nonisolated enum ReadingScript {
           return true;
         },
         place() { return scroller().scrollTop; },
+        // The place a link was just followed from.
+        placeLeft() { const y = clickedAt ?? scroller().scrollTop; clickedAt = null; return y; },
         goTo(y) { goal = null; go(scroller(), y); },
         isInField() { return field(activeElement()); },
         leaveField() { const el = activeElement(); if (el) HTMLElement.prototype.blur.call(el); },

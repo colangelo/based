@@ -395,14 +395,16 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
     }
 
     /// How far down the page is, for coming back to it. A page that never answers is at the top.
-    func place(_ completion: @escaping (Double) -> Void) {
+    func place(_ completion: @escaping (Double) -> Void) { askPlace("place()", completion) }
+
+    private func askPlace(_ question: String, _ completion: @escaping (Double) -> Void) {
         var isDone = false
         func finish(_ place: Double) {
             guard !isDone else { return }
             isDone = true
             completion(place)
         }
-        read("place()") { finish(($0 as? NSNumber)?.doubleValue ?? 0) }
+        read(question) { finish(($0 as? NSNumber)?.doubleValue ?? 0) }
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.scrollPositionTimeout) { finish(0) }
     }
 
@@ -674,7 +676,7 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
 
     /// Follows a link once it's known where in the page that was.
     private func leave(then follow: @escaping () -> Void) {
-        place { [weak self] place in
+        askPlace("placeLeft()") { [weak self] place in
             self?.onLeave?(place)
             follow()
         }
