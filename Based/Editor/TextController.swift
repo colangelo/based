@@ -27,6 +27,8 @@ final class TextController: NSObject, NSTextViewDelegate {
         /// One history for the text, whichever editor an edit was made in. Without
         /// it each text view would use its window's, which every file there shares.
         let undoManager = UndoManager()
+        /// How much text the reloads in `undoManager` hold, in UTF-16 units (`UndoBudget`).
+        var undoBudget = UndoBudget()
         /// Colors the text, which all the editors show.
         var highlighter: SyntaxHighlighter?
         /// What's folded, in all the editors: they lay out the same content.
@@ -1004,6 +1006,9 @@ final class TextController: NSObject, NSTextViewDelegate {
         let range = NSRange(location: prefix, length: old.length - prefix - suffix)
         let replacement = new.substring(with: NSRange(location: prefix, length: new.length - prefix - suffix))
         guard range.length > 0 || !replacement.isEmpty else { return false }
+        if self.shared.undoBudget.isSpent(byReplacing: range.length, with: (replacement as NSString).length) {
+            self.shared.undoManager.removeAllActions()
+        }
 
         isReplacingText = true
         defer { isReplacingText = false }

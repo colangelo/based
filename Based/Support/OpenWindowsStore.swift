@@ -57,6 +57,11 @@ final class OpenWindowsStore {
         save()
     }
 
+    /// The projects with a window open.
+    var openProjects: Set<RecentProject.ID> {
+        Set(open.compactMap { if case .project(let id) = $0.window { id } else { nil } })
+    }
+
     func freeze() {
         isFrozen = true
     }

@@ -22,14 +22,11 @@ final class ProjectWatcher {
     private var stream: FSEventStreamRef?
     private let onChange: (Change) -> Void
     private let onGitChange: () -> Void
-    /// The repository's folder when it's outside the project: the project is a
-    /// linked worktree, or a folder inside a bigger repository.
-    private let outsideGitDirectory: String?
-    /// The repository's `info` folder, whose `exclude` rules dim files in the tree. A linked worktree's is in
-    /// the main repository's folder (`commonDirectory`), outside both the project and its own git folder.
-    private let infoDirectory: String?
+    /// The repository's folders, which are outside the project when it is a linked worktree or a folder inside a
+    /// bigger repository.
+    private let git: GitWatch
     /// The project's real path, as events name it, to tell a change in a dependency or build folder.
-    private let realRoot: String
+    private var realRoot: String { git.root }
     /// When `onChange` last ran, the call waiting for the throttle to end and what it will report.
     private var lastChange = Date.distantPast
     private var pendingChange: DispatchWorkItem?
@@ -44,19 +41,9 @@ final class ProjectWatcher {
         self.onChange = onChange
         self.onGitChange = onGitChange
         let root = url.path(percentEncoded: false)
-        realRoot = GitRepository.canonicalPath(root).trimmingTrailingSlash
-        var watched = [root]
-        let repository = GitRepository.locate(containing: url)
-        if let directory = repository?.gitDirectory, !directory.hasPrefix(realRoot + "/") {
-            watched.append(directory)
-            outsideGitDirectory = directory
-        } else {
-            outsideGitDirectory = nil
-        }
-        infoDirectory = repository.map { $0.commonDirectory + "/info" }
-        if let infoDirectory, !isInside(infoDirectory, realRoot), !isInside(infoDirectory, outsideGitDirectory) {
-            watched.append(infoDirectory)
-        }
+        git = GitWatch(root: GitRepository.canonicalPath(root).trimmingTrailingSlash,
+                       repository: GitRepository.locate(containing: url))
+        let watched = [root] + git.outside
 
         var context = FSEventStreamContext(
             version: 0,
@@ -105,14 +92,14 @@ final class ProjectWatcher {
         // Git rewrites its own files constantly (index, locks, logs); the working
         // tree changes a checkout makes arrive as their own events. The repository's
         // `info` folder holds `exclude`, whose rules dim files in the tree, so a change
-        // there counts: `.git/info`, or `infoDirectory` for a linked worktree.
+        // there counts.
         var change = Change(isListed: rootChanged)
         for path in paths {
-            if path.contains("/.git/info") || isInside(path, infoDirectory) {
+            if git.isIgnoreRules(path) {
                 change.isListed = true
                 continue
             }
-            guard !path.contains("/.git/"), !path.hasSuffix("/.git"), !isInside(path, outsideGitDirectory) else { continue }
+            guard !git.isGitFile(path) else { continue }
             guard let relative = relativePath(of: path) else {
                 change.isListed = true
                 continue
@@ -123,7 +110,7 @@ final class ProjectWatcher {
         }
         if change.isListed || !change.folders.isEmpty {
             changed(change)
-        } else if paths.contains(where: changesGitStatus) {
+        } else if paths.contains(where: git.changesStatus) {
             onGitChange()
         }
     }
@@ -166,20 +153,5 @@ final class ProjectWatcher {
     /// changed, so such a folder appearing or going is listed, as an event on its parent.
     private func isInsideSkippedFolder(_ relative: String) -> Bool {
         relative.split(separator: "/").contains { ProjectFileIndex.skippedFolders.contains(String($0)) }
-    }
-
-    private func isInside(_ path: String, _ folder: String?) -> Bool {
-        guard let folder else { return false }
-        return path.trimmingTrailingSlash == folder || path.hasPrefix(folder + "/")
-    }
-
-    /// Events name the folder that changed. The index and HEAD are at the top of
-    /// the repository's folder and branches under `refs`; the rest (objects, logs)
-    /// changes without the status changing.
-    private func changesGitStatus(_ path: String) -> Bool {
-        let folder = path.trimmingTrailingSlash
-        if folder.hasSuffix("/.git") || folder.contains("/.git/refs") { return true }
-        guard let outsideGitDirectory else { return false }
-        return folder == outsideGitDirectory || folder.hasPrefix(outsideGitDirectory + "/refs")
     }
 }

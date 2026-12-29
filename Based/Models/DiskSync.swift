@@ -13,6 +13,38 @@ nonisolated enum DiskSync {
         case deleted
     }
 
+    /// What tells one version of a file from another without reading it.
+    struct Stamp: Equatable {
+        var modificationDate: Date?
+        var size: Int?
+    }
+
+    /// The version of the file a tab's text is based on.
+    struct Snapshot {
+        /// `nil` for a version known by its bytes alone, as hot exit keeps it: the file is then compared by its bytes.
+        var stamp: Stamp?
+        /// SHA-256 of the bytes, for text files.
+        var digest: Data?
+    }
+
+    /// The file on disk against `known`, and the version found there, which is the base of a text that follows it. The
+    /// stamp is read before the bytes: read after them, a write in between would give the new version's date to the old
+    /// version's bytes, and the file would count as unchanged from then on (#154). A file over `maxSize` is not read: a
+    /// log that has grown to gigabytes would hold up the app at every change (#155).
+    static func compare(
+        with known: Snapshot?, maxSize: Int64, stamp: () -> Stamp?, read: () -> Data?, digest: (Data) -> Data
+    ) -> (change: Change, found: Snapshot?) {
+        guard let now = stamp() else { return (.deleted, nil) }
+        guard let known else { return (.modified(nil), nil) }
+        // A new date with the same bytes (a `touch`, a checkout of the same content) counts as unchanged, below.
+        if known.stamp == now { return (.unchanged, known) }
+        // Images and other files that aren't kept as text are compared by date and size only.
+        guard known.digest != nil, Int64(now.size ?? 0) <= maxSize else { return (.modified(nil), nil) }
+        guard let data = read() else { return (.deleted, nil) }
+        let found = Snapshot(stamp: now, digest: digest(data))
+        return (found.digest == known.digest ? .unchanged : .modified(data), found)
+    }
+
     /// What the tab shows about the file on disk.
     struct Flags: Equatable {
         /// The file was deleted or moved away after it was opened.

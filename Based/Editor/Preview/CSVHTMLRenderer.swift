@@ -37,7 +37,7 @@ nonisolated enum CSVHTMLRenderer {
                 // In a div, which is what cuts a long field short: `max-width` isn't
                 // defined for table cells themselves.
                 html += numericColumns[column] ? "<\(tag) class=\"num\"><div>" : "<\(tag)><div>"
-                html += MarkdownHTMLRenderer.escape(field)
+                html += HTMLText.escape(field)
                 html += "</div></\(tag)>"
             }
             return html

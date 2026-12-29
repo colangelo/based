@@ -7,6 +7,14 @@ struct RecentProject: Codable, Identifiable, Hashable {
     var path: String
     var bookmark: Data
     var lastOpened: Date
+    /// See `RecentList.formerPaths`; `nil` for a project that never moved.
+    var formerPaths: [String]?
+
+    mutating func move(to newPath: String) {
+        let former = RecentList.formerPaths(formerPaths ?? [], movedFrom: path, to: newPath)
+        formerPaths = former.isEmpty ? nil : former
+        path = newPath
+    }
 
     /// Path with the user's real home directory abbreviated to `~`.
     var displayPath: String {
@@ -55,8 +63,9 @@ final class RecentProjectsStore {
         let path = url.standardizedFileURL.path(percentEncoded: false).trimmingTrailingSlash
 
         var entry: RecentProject
-        if let index = projects.firstIndex(where: { $0.path == path }) {
+        if let index = projects.firstIndex(where: { $0.path == path }) ?? movedProject(nowAt: path) {
             entry = projects.remove(at: index)
+            entry.move(to: path)
             entry.bookmark = bookmark
             entry.name = url.lastPathComponent
             entry.lastOpened = .now
@@ -64,11 +73,33 @@ final class RecentProjectsStore {
             entry = RecentProject(id: UUID(), name: url.lastPathComponent, path: path, bookmark: bookmark, lastOpened: .now)
         }
         projects.insert(entry, at: 0)
-        if projects.count > maxCount {
-            projects.removeLast(projects.count - maxCount)
-        }
+        trim(to: maxCount, keeping: entry.id)
         save()
         return entry
+    }
+
+    /// A project whose folder is gone from where it was and is now at `path`. Not one with a window open: that window
+    /// still shows the old place.
+    private func movedProject(nowAt path: String) -> Int? {
+        projects.firstIndex { project in
+            guard !FileManager.default.fileExists(atPath: project.path), !OpenWindowsStore.shared.openProjects.contains(project.id)
+            else { return false }
+            var isStale = false
+            let url = try? URL(resolvingBookmarkData: project.bookmark, options: [.withSecurityScope, .withoutUI, .withoutMounting],
+                               relativeTo: nil, bookmarkDataIsStale: &isStale)
+            return url?.standardizedFileURL.path(percentEncoded: false).trimmingTrailingSlash == path
+        }
+    }
+
+    /// Where the project at `path` was before, but for a place that is another project's now.
+    func formerPaths(ofProjectAt path: String) -> [String] {
+        let taken = Set(projects.map(\.path))
+        return projects.filter { $0.path == path }.flatMap { $0.formerPaths ?? [] }.filter { !taken.contains($0) }
+    }
+
+    private func trim(to limit: Int, keeping id: RecentProject.ID? = nil) {
+        let kept = Set(RecentList.kept(of: projects.map(\.id), limit: limit, open: OpenWindowsStore.shared.openProjects.union(id.map { [$0] } ?? [])))
+        projects.removeAll { !kept.contains($0.id) }
     }
 
     func markOpened(_ id: RecentProject.ID) {
@@ -84,8 +115,9 @@ final class RecentProjectsStore {
         save()
     }
 
+    /// Clear Menu: all but the projects with a window open.
     func clear() {
-        projects.removeAll()
+        trim(to: 0)
         save()
     }
 
@@ -102,12 +134,12 @@ final class RecentProjectsStore {
             relativeTo: nil,
             bookmarkDataIsStale: &isStale
         )
-        if isStale {
+        if isStale || !FileManager.default.fileExists(atPath: projects[index].path) {
             let accessing = url.startAccessingSecurityScopedResource()
             defer { if accessing { url.stopAccessingSecurityScopedResource() } }
             if let fresh = try? url.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil) {
                 projects[index].bookmark = fresh
-                projects[index].path = url.standardizedFileURL.path(percentEncoded: false).trimmingTrailingSlash
+                projects[index].move(to: url.standardizedFileURL.path(percentEncoded: false).trimmingTrailingSlash)
                 projects[index].name = url.lastPathComponent
                 save()
             }

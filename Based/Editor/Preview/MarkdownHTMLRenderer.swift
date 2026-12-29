@@ -122,7 +122,7 @@ nonisolated struct MarkdownHTMLRenderer: MarkupWalker {
         guard !fields.isEmpty else { return "" }
         var html = "<table class=\"frontmatter\" data-line=\"1\"><tbody>\n"
         for field in fields {
-            html += "<tr><th>\(escape(field.key))</th><td>\(escape(field.value))</td></tr>\n"
+            html += "<tr><th>\(HTMLText.escape(field.key))</th><td>\(HTMLText.escape(field.value))</td></tr>\n"
         }
         return html + "</tbody></table>\n"
     }
@@ -171,7 +171,7 @@ nonisolated struct MarkdownHTMLRenderer: MarkupWalker {
         result += "<\(tag) class=\"callout \(callout.kind.color)\"\(line(blockQuote))\(folding == .open ? " open" : "")>"
         result += "<\(titleTag) class=\"callout-title\">\(Self.icon(callout.kind.iconPath))<span>"
         if title.isEmpty, formattedTitle.isEmpty {
-            result += Self.escape(callout.defaultTitle)
+            result += HTMLText.escape(callout.defaultTitle)
         } else {
             visitText(title, line: firstLine)
             for child in formattedTitle { visit(child) }
@@ -205,7 +205,7 @@ nonisolated struct MarkdownHTMLRenderer: MarkupWalker {
             return
         }
         let language = codeBlock.language.flatMap(SyntaxLanguage.init(fenceName:))
-        let languageClass = codeBlock.language.map { " class=\"language-\(Self.escape($0))\"" } ?? ""
+        let languageClass = codeBlock.language.map { " class=\"language-\(HTMLText.escape($0))\"" } ?? ""
         result += "<pre\(line(codeBlock))><code\(languageClass)>"
         result += Self.highlight(codeBlock.code, language: language)
         result += "</code></pre>\n"
@@ -322,15 +322,15 @@ nonisolated struct MarkdownHTMLRenderer: MarkupWalker {
 
     private mutating func visitText(_ text: String, line: Int?) {
         guard !isInLink, text.contains("[["), line.map({ !linesWithEscapedBrackets.contains($0) }) ?? true else {
-            result += Self.escape(text)
+            result += HTMLText.escape(text)
             return
         }
         for piece in WikiLink.pieces(of: text) {
             switch piece {
             case .text(let string):
-                result += Self.escape(string)
+                result += HTMLText.escape(string)
             case .link(let link):
-                result += "<a href=\"\(Self.escape(link.url?.absoluteString ?? ""))\">\(Self.escape(link.label))</a>"
+                result += "<a href=\"\(HTMLText.escape(link.url?.absoluteString ?? ""))\">\(HTMLText.escape(link.label))</a>"
             }
         }
     }
@@ -354,12 +354,12 @@ nonisolated struct MarkdownHTMLRenderer: MarkupWalker {
     }
 
     mutating func visitInlineCode(_ inlineCode: InlineCode) {
-        result += "<code>\(Self.escape(inlineCode.code))</code>"
+        result += "<code>\(HTMLText.escape(inlineCode.code))</code>"
     }
 
     mutating func visitLink(_ link: Link) {
-        result += "<a href=\"\(Self.escape(link.destination ?? ""))\""
-        if let title = link.title, !title.isEmpty { result += " title=\"\(Self.escape(title))\"" }
+        result += "<a href=\"\(HTMLText.escape(link.destination ?? ""))\""
+        if let title = link.title, !title.isEmpty { result += " title=\"\(HTMLText.escape(title))\"" }
         result += ">"
         isInLink = true
         descendInto(link)
@@ -368,8 +368,8 @@ nonisolated struct MarkdownHTMLRenderer: MarkupWalker {
     }
 
     mutating func visitImage(_ image: Image) {
-        result += "<img src=\"\(Self.escape(image.source ?? ""))\" alt=\"\(Self.escape(image.plainText))\""
-        if let title = image.title, !title.isEmpty { result += " title=\"\(Self.escape(title))\"" }
+        result += "<img src=\"\(HTMLText.escape(image.source ?? ""))\" alt=\"\(HTMLText.escape(image.plainText))\""
+        if let title = image.title, !title.isEmpty { result += " title=\"\(HTMLText.escape(title))\"" }
         result += " />"
     }
 
@@ -396,7 +396,7 @@ nonisolated struct MarkdownHTMLRenderer: MarkupWalker {
         let slug = Self.slug(of: title)
         let count = usedAnchors[slug, default: 0]
         usedAnchors[slug] = count + 1
-        return Self.escape(count == 0 ? slug : "\(slug)-\(count)")
+        return HTMLText.escape(count == 0 ? slug : "\(slug)-\(count)")
     }
 
     /// Lowercase, spaces to dashes, punctuation dropped.
@@ -407,25 +407,10 @@ nonisolated struct MarkdownHTMLRenderer: MarkupWalker {
         })
     }
 
-    static func escape(_ text: String) -> String {
-        var escaped = ""
-        escaped.reserveCapacity(text.utf8.count)
-        for character in text {
-            switch character {
-            case "&": escaped += "&amp;"
-            case "<": escaped += "&lt;"
-            case ">": escaped += "&gt;"
-            case "\"": escaped += "&quot;"
-            default: escaped.append(character)
-            }
-        }
-        return escaped
-    }
-
     /// Wraps highlighted ranges in `<span class="tok-…">`, letting later tokens win
     /// where they overlap, as the editor does.
     private static func highlight(_ code: String, language: SyntaxLanguage?) -> String {
-        guard let language else { return escape(code) }
+        guard let language else { return HTMLText.escape(code) }
         let text = code as NSString
         var kinds = [TokenKind?](repeating: nil, count: text.length)
         for token in language.tokenizer.tokenize(text) where NSMaxRange(token.range) <= text.length {
@@ -436,7 +421,7 @@ nonisolated struct MarkdownHTMLRenderer: MarkupWalker {
         while start < text.length {
             var end = start + 1
             while end < text.length, kinds[end] == kinds[start] { end += 1 }
-            let piece = escape(text.substring(with: NSRange(location: start, length: end - start)))
+            let piece = HTMLText.escape(text.substring(with: NSRange(location: start, length: end - start)))
             if let kind = kinds[start] {
                 html += "<span class=\"tok-\(kind)\">\(piece)</span>"
             } else {

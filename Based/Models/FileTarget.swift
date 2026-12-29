@@ -1,5 +1,30 @@
 import Foundation
 
+/// A file or folder renamed or moved, and where that takes the open tabs: its own, or those of what is inside it.
+nonisolated struct FileMove {
+    /// Paths without a slash at the end.
+    let from: String
+    let to: String
+
+    init(from: String, to: String) {
+        self.from = from.count > 1 && from.hasSuffix("/") ? String(from.dropLast()) : from
+        self.to = to.count > 1 && to.hasSuffix("/") ? String(to.dropLast()) : to
+    }
+
+    /// Where `path` is after the move, `nil` when it stays where it is.
+    func target(of path: String) -> String? {
+        guard path == from || path.hasPrefix(from + "/") else { return nil }
+        return to + path.dropFirst(from.count)
+    }
+
+    /// The tab, of those in `open`, that a moved tab would land on and replace. It has no file (the move is refused
+    /// where there is one), so its text is only there: that of a file deleted while it was open (#152).
+    func covered(open: [String]) -> String? {
+        let staying = Set(open.filter { target(of: $0) == nil })
+        return open.compactMap(target).first(where: staying.contains)
+    }
+}
+
 /// The item the File menu's file commands act on, and so the command palette's (#118, #120): the tree's selected
 /// item when the tree has the keyboard, else the active tab's file. The palette takes the keyboard from the tree,
 /// so `WorkspaceModel` fixes the target when the palette opens.

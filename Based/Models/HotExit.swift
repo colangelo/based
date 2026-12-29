@@ -34,6 +34,8 @@ nonisolated enum HotExit {
         /// 1-based line at the top of the view.
         var topLine: Int?
         var savedAt: Date
+        /// `true` for a file from outside Based, whose preview has limits (`EditorBuffer.isRestricted`).
+        var isRestricted: Bool?
 
         func encoded() throws -> Data {
             try JSONEncoder().encode(self)
@@ -205,6 +207,35 @@ nonisolated enum HotExit {
 
         func deleteNow(named name: String, root: String) {
             queue.sync { remove(name, root: root) }
+        }
+
+        /// Takes over what a project left under `old`, where its folder was before it was moved or renamed (#137): each
+        /// copy is written for its new place first, and only then goes from the old one. A file that has a copy in the
+        /// new place already keeps that one, and the old copy stays; an untitled tab gets the next free name.
+        func adopt(from old: String, to root: String) {
+            queue.sync {
+                let project = projectFolder(root: root)
+                func isTaken(_ entry: Entry) -> Bool {
+                    let copy = project.appending(path: HotExit.fileName(kind: entry.kind, path: entry.path), directoryHint: .notDirectory)
+                    return FileManager.default.fileExists(atPath: copy.path(percentEncoded: false))
+                }
+                for (name, entry) in entries(root: old) {
+                    var moved = entry
+                    switch entry.kind {
+                    case .file:
+                        if entry.path.hasPrefix(old + "/") { moved.path = root + entry.path.dropFirst(old.count) }
+                    case .untitled:
+                        var number = 1
+                        while isTaken(moved), number < 1000 {
+                            moved.path = "Untitled-\(number)"
+                            number += 1
+                        }
+                    }
+                    let newName = HotExit.fileName(kind: moved.kind, path: moved.path)
+                    guard !isTaken(moved), (try? store(moved, named: newName, root: root)) != nil else { continue }
+                    remove(name, root: old)
+                }
+            }
         }
 
         /// Returns once every write and delete asked for so far is done.

@@ -26,6 +26,23 @@ nonisolated enum SettingsDisk {
         return nil
     }
 
+    /// The text on disk; nil when there is no file, also for a link to a file that isn't there. Throws for one that is
+    /// there and can't be read: its settings are not lost, so nothing may be written over it (#137).
+    static func read(_ url: URL) throws -> Data? {
+        do {
+            return try Data(contentsOf: url)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return nil
+        }
+    }
+
+    /// Whether Based writes the file at launch, when there is none to read. Not through a link: the file it names is on
+    /// its way (a dotfiles folder not synced yet), and one made here would be in its place. A change in Settings still
+    /// writes it.
+    static func createsAtLaunch(_ url: URL) -> Bool {
+        (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path(percentEncoded: false))) == nil
+    }
+
     /// Writes `data` to the file at the end of the link at `url`, atomically there: an atomic write to the link itself
     /// would replace it with a plain file.
     static func write(_ data: Data, to url: URL) throws {

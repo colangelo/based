@@ -44,7 +44,8 @@ final class ExternalOpener {
                 guard let project = RecentProjectsStore.shared.project(withID: id) else { continue }
                 // A window that holds unsaved text hot exit kept reopens even so: losing the text from view is
                 // worse than not following the setting (#97).
-                guard reopensAll || HotExit.Store.shared?.hasEntries(root: project.path) == true else { continue }
+                let roots = [project.path] + RecentProjectsStore.shared.formerPaths(ofProjectAt: project.path)
+                guard reopensAll || roots.contains(where: { HotExit.Store.shared?.hasEntries(root: $0) == true }) else { continue }
                 reopened.append(window)
                 openWindow(id: WindowID.workspace, value: id)
             case .reader(let path):
@@ -332,8 +333,7 @@ final class ExternalOpener {
         CLIBridge.shared.tabMoved(url, to: target)
         let line = pendingLines.removeValue(forKey: CLIMessage.key(url))
         let name = pendingNames.removeValue(forKey: CLIMessage.key(url))
-        workspace.open(target, preferSource: line != nil, named: name)
-        if fromOutside { workspace.buffers[target]?.restrictForOutsideOpen() }
+        workspace.open(target, preferSource: line != nil, named: name, isRestricted: fromOutside)
         workspace.reveal(target)
         if let line { workspace.goToLine(line) }
         return line != nil

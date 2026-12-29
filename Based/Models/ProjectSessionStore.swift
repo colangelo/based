@@ -9,6 +9,8 @@ struct ProjectSession: Codable {
         var cursor: Int?
         /// 1-based line at the top of the view.
         var topLine: Int?
+        /// `true` for a file from outside Based, whose preview has limits (`EditorBuffer.isRestricted`).
+        var isRestricted: Bool?
     }
 
     /// One pane's tabs, by their paths, while the editor area is split.

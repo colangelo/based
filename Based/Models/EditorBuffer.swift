@@ -967,13 +967,18 @@ final class EditorBuffer: Identifiable {
     func restoreEdits(_ text: String, encoding: String.Encoding, hasByteOrderMark: Bool, basedOn digest: Data?,
                       changedOnDisk: Bool) {
         guard let controller = textController else { return }
+        let before = diskBase
         self.encoding = encoding
         self.hasByteOrderMark = hasByteOrderMark
         guard controller.replaceText(with: text, actionName: "Restore Unsaved Edits") else { return }
         textDidChange(to: controller.textView.string as NSString)
         if changedOnDisk {
-            diskSnapshot = DiskSnapshot(digest: digest)
+            diskSnapshot = DiskSnapshot(stamp: nil, digest: digest)
             diskFlags = DiskSync.respond(to: diskChange(), isText: true, isDirty: isDirty, flags: diskFlags).flags
+        }
+        // In the same undo step as the text: undone, the text is the file as it was opened, not one that changed under it.
+        if let undoManager = controller.textView.undoManager {
+            registerUndo(of: DiskSync.Reload(before: before, after: diskBase), isUndone: false, in: undoManager)
         }
     }
 
@@ -981,21 +986,16 @@ final class EditorBuffer: Identifiable {
 
     typealias DiskChange = DiskSync.Change
 
-    /// Compares the file on disk with what Based last read or wrote. A new
-    /// modification date with the same bytes (a `touch`, a checkout of the same
-    /// content) counts as unchanged.
-    func diskChange() -> DiskChange {
-        guard let attributes = Self.attributes(of: url) else { return .deleted }
-        guard let snapshot = diskSnapshot else { return .modified(nil) }
-        if snapshot.matches(attributes) { return .unchanged }
-        // Images and other files that aren't kept as text are compared by date and size only.
-        guard snapshot.digest != nil else { return .modified(nil) }
-        guard let data = try? Data(contentsOf: url) else { return .deleted }
-        if Self.digest(of: data) == snapshot.digest {
-            diskSnapshot = DiskSnapshot(attributes: attributes, digest: snapshot.digest)
-            return .unchanged
-        }
-        return .modified(data)
+    /// Compares the file on disk with what Based last read or wrote (`DiskSync.compare`).
+    func diskChange() -> DiskChange { readDisk().change }
+
+    private func readDisk() -> (change: DiskChange, found: DiskSnapshot?) {
+        let result = DiskSync.compare(
+            with: diskSnapshot, maxSize: Self.maxFileSize,
+            stamp: { Self.attributes(of: url)?.stamp }, read: { try? Data(contentsOf: url) }, digest: Self.digest
+        )
+        if case .unchanged = result.change { diskSnapshot = result.found }
+        return result
     }
 
     /// Notes whether the file still exists and, for unedited text, takes in changes
@@ -1003,7 +1003,7 @@ final class EditorBuffer: Identifiable {
     /// (it isn't text) and should be opened again.
     func syncWithDisk() -> Bool {
         guard !isUntitled else { return false }
-        let change = diskChange()
+        let (change, found) = readDisk()
         let (flags, response) = DiskSync.respond(
             to: change, isText: textController != nil, isDirty: isDirty, flags: diskFlags
         )
@@ -1012,7 +1012,7 @@ final class EditorBuffer: Identifiable {
         case .none: return false
         case .reopen: return true
         case .reload:
-            if case .modified(let data?) = change { revert(to: data) }
+            if case .modified(let data?) = change { revert(to: data, version: found) }
             return false
         }
     }
@@ -1034,24 +1034,32 @@ final class EditorBuffer: Identifiable {
         let digest = (try? Data(contentsOf: url)).map { Self.digest(of: $0) }
         diskSnapshot = DiskSnapshot(attributes: attributes, digest: digest)
         isChangedOnDisk = false
+        // Hot exit's copy says which version the edits are based on: with the old one, Save would ask again after a relaunch.
+        onKeptTextChange?()
     }
 
     /// Replaces the text with the file on disk, discarding unsaved edits. It's one
     /// undoable change, so ⌘Z brings the edits back, and with them the version of
-    /// the file they were based on.
+    /// the file they were based on. A file that has grown past what Based opens stays as it is in the tab.
     func revertToDisk() {
+        guard let attributes = Self.attributes(of: url) else { return }
+        guard Int64(attributes.size ?? 0) <= Self.maxFileSize else {
+            NSSound.beep()
+            return
+        }
         guard let data = try? Data(contentsOf: url) else { return }
-        revert(to: data)
+        revert(to: data, version: DiskSnapshot(attributes: attributes, digest: Self.digest(of: data)))
     }
 
-    private func revert(to data: Data) {
+    /// `version` is what `data` was read as, its date and size taken before the bytes.
+    private func revert(to data: Data, version: DiskSnapshot?) {
         guard let controller = textController, !TextFile.looksBinary(data),
               let (text, newEncoding) = TextFile.decode(data) else { return }
         let before = diskBase
         encoding = newEncoding
         hasByteOrderMark = TextFile.hasByteOrderMark(data, encoding: newEncoding)
         let changed = controller.replaceText(with: text)
-        diskSnapshot = Self.attributes(of: url).map { DiskSnapshot(attributes: $0, digest: Self.digest(of: data)) }
+        diskSnapshot = version
         savedText = text as NSString
         isDirty = false
         isMissingOnDisk = false
@@ -1091,35 +1099,14 @@ final class EditorBuffer: Identifiable {
         }
     }
 
-    struct DiskSnapshot {
-        let modificationDate: Date?
-        let size: Int?
-        /// SHA-256 of the bytes, for text files.
-        let digest: Data?
-
-        init(attributes: FileAttributes, digest: Data?) {
-            modificationDate = attributes.modificationDate
-            size = attributes.size
-            self.digest = digest
-        }
-
-        /// A version known by its bytes alone, as hot exit keeps it: no file on disk matches it by date and size, so
-        /// the file is compared by its bytes.
-        init(digest: Data?) {
-            modificationDate = nil
-            size = nil
-            self.digest = digest
-        }
-
-        func matches(_ attributes: FileAttributes) -> Bool {
-            modificationDate == attributes.modificationDate && size == attributes.size
-        }
-    }
+    typealias DiskSnapshot = DiskSync.Snapshot
 
     struct FileAttributes {
         let modificationDate: Date?
         let size: Int?
         let type: FileAttributeType?
+
+        var stamp: DiskSync.Stamp { DiskSync.Stamp(modificationDate: modificationDate, size: size) }
     }
 
     /// The file's own date and size; for a symlink, its target's, so edits made
@@ -1136,7 +1123,7 @@ final class EditorBuffer: Identifiable {
         )
     }
 
-    private static func digest(of data: Data) -> Data {
+    nonisolated private static func digest(of data: Data) -> Data {
         Data(SHA256.hash(data: data))
     }
 
@@ -1210,4 +1197,10 @@ extension URL {
 
     /// A placeholder for a file that hasn't been saved yet: there's nothing on disk.
     var isUntitled: Bool { scheme == "untitled" }
+}
+
+private extension DiskSync.Snapshot {
+    init(attributes: EditorBuffer.FileAttributes, digest: Data?) {
+        self.init(stamp: attributes.stamp, digest: digest)
+    }
 }

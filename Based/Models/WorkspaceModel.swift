@@ -121,12 +121,12 @@ final class WorkspaceModel {
     private(set) var isQuickOpenVisible = false
     private(set) var isCommandPaletteVisible = false
     let commandPalette = CommandPaletteModel()
-    /// What had the keyboard before the palette opened, to give it back and run the command there.
-    @ObservationIgnored private weak var responderBeforePalette: NSResponder?
+    /// What had the keyboard before Quick Open, the palette or Move… opened, to give it back; the palette then runs its
+    /// command there.
+    @ObservationIgnored private weak var responderBeforePanel: NSResponder?
     let quickOpen: QuickOpenModel
     private(set) var isMovePickerVisible = false
     let movePicker: MovePickerModel
-    @ObservationIgnored private weak var responderBeforeMovePicker: NSResponder?
     /// The item the File menu's file commands act on, fixed when the palette opens: the palette takes the keyboard
     /// from the tree, so asking later would not know which of the tree or the tab it came from.
     @ObservationIgnored private var paletteFileTarget = FileTarget(item: nil)
@@ -578,7 +578,7 @@ final class WorkspaceModel {
         alert.messageText = "Close “\(closing.name)” and end the program running in it?"
         alert.informativeText = "The program is stopped, and what it has not saved is lost."
         alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Close Terminal")
+        alert.addButton(withTitle: "Close Terminal").makeDestructiveChoice()
         alert.beginSheetModal(for: window) { [weak self, weak closing] response in
             guard response == .alertSecondButtonReturn, let closing else { return }
             self?.closeTerminal(closing)
@@ -1426,8 +1426,10 @@ final class WorkspaceModel {
 
     private func showQuickOpen(query: String) {
         hideCommandPalette()
+        hideMovePicker()
         quickOpen.prepareForPresentation(activeFile: activeTab, query: query)
         if !isQuickOpenVisible {
+            responderBeforePanel = window?.firstResponder
             withAnimation(.snappy(duration: 0.18)) { isQuickOpenVisible = true }
         }
     }
@@ -1439,6 +1441,7 @@ final class WorkspaceModel {
 
     func goToLineFromQuickOpen(_ line: Int) {
         hideQuickOpen()
+        focusEditor()
         goToLine(line)
     }
 
@@ -1473,7 +1476,7 @@ final class WorkspaceModel {
         hideQuickOpen()
         hideCommandPalette()
         treeEdit = nil
-        responderBeforeMovePicker = window?.firstResponder
+        responderBeforePanel = window?.firstResponder
         movePicker.prepare(item: url)
         withAnimation(.snappy(duration: 0.18)) { isMovePickerVisible = true }
     }
@@ -1481,12 +1484,7 @@ final class WorkspaceModel {
     func hideMovePicker() {
         guard isMovePickerVisible else { return }
         withAnimation(.snappy(duration: 0.18)) { isMovePickerVisible = false }
-        if let responder = responderBeforeMovePicker, responder !== window {
-            window?.makeFirstResponder(responder)
-        } else {
-            focusEditor()
-        }
-        responderBeforeMovePicker = nil
+        giveKeyboardBack()
     }
 
     /// Return in the picker: moves the item into the chosen folder.
@@ -1505,7 +1503,7 @@ final class WorkspaceModel {
         hideQuickOpen()
         hideMovePicker()
         paletteFileTarget = currentFileTarget
-        responderBeforePalette = window?.firstResponder
+        responderBeforePanel = window?.firstResponder
         commandPalette.prepare()
         withAnimation(.snappy(duration: 0.18)) { isCommandPaletteVisible = true }
     }
@@ -1513,12 +1511,7 @@ final class WorkspaceModel {
     func hideCommandPalette() {
         guard isCommandPaletteVisible else { return }
         withAnimation(.snappy(duration: 0.18)) { isCommandPaletteVisible = false }
-        if let responder = responderBeforePalette, responder !== window {
-            window?.makeFirstResponder(responder)
-        } else {
-            focusEditor()
-        }
-        responderBeforePalette = nil
+        giveKeyboardBack()
     }
 
     /// Runs a command once the keyboard is back where it was, so an editor command acts on the editor.
@@ -1538,10 +1531,18 @@ final class WorkspaceModel {
     func hideQuickOpen() {
         guard isQuickOpenVisible else { return }
         withAnimation(.snappy(duration: 0.18)) { isQuickOpenVisible = false }
-        // Give typing focus back to the editor.
-        if let textView = activeBuffer?.textController?.textView {
-            textView.window?.makeFirstResponder(textView)
+        giveKeyboardBack()
+    }
+
+    /// As Quick Open, the palette or Move… goes: the keyboard is back where it was when the panel opened, else in the
+    /// active tab. Each panel closes the others before it notes where the keyboard is.
+    private func giveKeyboardBack() {
+        if let responder = responderBeforePanel, responder !== window {
+            window?.makeFirstResponder(responder)
+        } else {
+            focusEditor()
         }
+        responderBeforePanel = nil
     }
 
     /// Opens a Quick Open result; "name:42" also jumps to line 42.
@@ -1706,7 +1707,7 @@ final class WorkspaceModel {
         if buffer.textController != nil {
             buffer.revertToDisk()
         } else {
-            buffers[url] = makeBuffer(for: url, named: buffer.name)
+            buffers[url] = makeBuffer(for: url, named: buffer.name, isRestricted: buffer.isRestricted)
         }
     }
 
@@ -1714,7 +1715,7 @@ final class WorkspaceModel {
         for url in openTabs {
             guard let buffer = buffers[url], buffer.syncWithDisk() else { continue }
             // An image or other non-text file changed: read it again.
-            buffers[url] = makeBuffer(for: url, named: buffer.name)
+            buffers[url] = makeBuffer(for: url, named: buffer.name, isRestricted: buffer.isRestricted)
         }
     }
 
@@ -1775,12 +1776,16 @@ final class WorkspaceModel {
     /// A file the keys are passing in the tree (`isPassing`) goes in the pane's preview tab, the next such file's
     /// unless something keeps it; the keyboard stays in the tree (`EditorFocus`).
     /// A file not open yet is titled `name` when one is given: the link it came by from outside (#101).
-    func open(_ url: URL, preferSource: Bool = false, isPassing: Bool = false, named name: String? = nil) {
+    func open(
+        _ url: URL, preferSource: Bool = false, isPassing: Bool = false, named name: String? = nil, isRestricted: Bool = false
+    ) {
         if buffers[url] == nil {
             let buffer = makeBuffer(for: url, named: name)
             buffer.awaitsPreferredView = true
             buffers[url] = buffer
         }
+        // Before it is shown: a preview made without the limits would be dropped again.
+        if isRestricted { buffers[url]?.restrictForOutsideOpen() }
         if preferSource { buffers[url]?.awaitsPreferredView = false }
         if paneTabs[focusedPane]?.contains(url) != true,
            buffers[url]?.allowsSeveralPanes == true || panes(holding: url).isEmpty {
@@ -1833,8 +1838,10 @@ final class WorkspaceModel {
         }
     }
 
-    private func makeBuffer(for url: URL, named name: String? = nil) -> EditorBuffer {
-        wire(EditorBuffer(url: url, named: name))
+    private func makeBuffer(for url: URL, named name: String? = nil, isRestricted: Bool = false) -> EditorBuffer {
+        let buffer = wire(EditorBuffer(url: url, named: name))
+        if isRestricted { buffer.restrictForOutsideOpen() }
+        return buffer
     }
 
     /// What a file's tab asks of its window: saving before staging, opening linked files, keeping its tab once edited,
@@ -1856,8 +1863,7 @@ final class WorkspaceModel {
         buffer.openFile = { [weak self, weak buffer] target in
             guard let self else { return }
             self.noteLeftPage()
-            self.open(target)
-            if buffer?.isRestricted == true { self.buffers[target]?.restrictForOutsideOpen() }
+            self.open(target, isRestricted: buffer?.isRestricted == true)
             self.reveal(target)
         }
         buffer.openWikiLink = { [weak self, weak buffer] link in
@@ -1936,20 +1942,17 @@ final class WorkspaceModel {
         moveTab(activeTab, to: index + offset, in: focusedPane)
     }
 
-    /// Files whose tabs were closed, most recent last, for Reopen Closed Tab.
-    private var closedTabs: [URL] = []
+    private var closedTabs = ClosedTabs()
 
     var canReopenClosedTab: Bool { !closedTabs.isEmpty }
 
     /// Reopen Closed Tab (⇧⌘T): the most recently closed file that still exists and isn't open.
     func reopenClosedTab() {
-        while let url = closedTabs.popLast() {
-            guard !openTabs.contains(url),
-                  FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { continue }
-            EditorFocus.grantNext()
-            open(url)
-            return
-        }
+        guard let tab = closedTabs.reopen(where: {
+            !openTabs.contains($0) && FileManager.default.fileExists(atPath: $0.path(percentEncoded: false))
+        }) else { return }
+        EditorFocus.grantNext()
+        open(tab.url, isRestricted: tab.isRestricted)
     }
 
     func closeActiveTab() {
@@ -1980,12 +1983,11 @@ final class WorkspaceModel {
             removeTab(closing, from: holder)
         }
         guard panes(holding: closing).isEmpty else { return }
+        let wasRestricted = buffers[closing]?.isRestricted == true
         buffers[closing] = nil
         CLIBridge.shared.tabClosed(closing)
         if !closing.isUntitled {
-            closedTabs.removeAll { $0 == closing }
-            closedTabs.append(closing)
-            if closedTabs.count > 30 { closedTabs.removeFirst() }
+            closedTabs.add(closing, isRestricted: wasRestricted)
         }
     }
 
@@ -2391,8 +2393,7 @@ final class WorkspaceModel {
             }
             // Not for a tab that is there: what has been allowed in it since stays so.
             let isNew = buffers[target.url] == nil
-            open(target.url, preferSource: true)
-            if isNew, target.isRestricted { buffers[target.url]?.restrictForOutsideOpen() }
+            open(target.url, preferSource: true, isRestricted: isNew && target.isRestricted)
             reveal(target.url)
         }
         guard let page = buffers[target.url], page.previewFormat != nil, !mayBeConflicted(page) else { return }
@@ -2473,9 +2474,8 @@ final class WorkspaceModel {
         // Gone to if it's there already, and both tabs stay.
         let isNewTab = paneTabs[pane]?.contains(target) != true
         activate(source.url, in: pane)
-        open(target, preferSource: true)
-        // The limits of a file from outside go along, as with any link in one (see `wire`), before it has a preview.
-        if source.isRestricted { buffers[target]?.restrictForOutsideOpen() }
+        // The limits of a file from outside go along, as with any link in one (see `wire`).
+        open(target, preferSource: true, isRestricted: source.isRestricted)
         reveal(target)
         if let buffer = buffers[target], buffer.previewFormat == .markdown {
             showLinkedNote(buffer, as: mode, in: focusedPane)
@@ -2572,6 +2572,7 @@ final class WorkspaceModel {
             showAlert("“\(name)” already exists.", info: "Choose a different name.")
             return
         }
+        guard !coversOpenTab(from: url, to: destination) else { return }
         do {
             try FileManager.default.moveItem(at: url, to: destination)
         } catch {
@@ -2618,6 +2619,7 @@ final class WorkspaceModel {
                       info: "Rename one of them first.")
             return
         }
+        guard !coversOpenTab(from: url, to: destination) else { return }
         do {
             try FileManager.default.moveItem(at: url, to: destination)
         } catch {
@@ -2703,11 +2705,10 @@ final class WorkspaceModel {
         }
         // The system's Replace sheet is about the file on disk, not about a tab on it: a tab with unsaved edits
         // would close below and take them with it.
-        if let open = buffers[destination], open.isDirty {
-            let alert = NSAlert()
-            alert.messageText = "“\(destination.lastPathComponent)” is open with unsaved changes."
-            alert.informativeText = "Save or close it first, then use Save As again."
-            alert.runModal()
+        // So would one whose file was deleted: its text is only there.
+        if let open = buffers[destination], open.needsSaving {
+            showAlert("“\(destination.lastPathComponent)” is open with unsaved changes.",
+                      info: "Save or close it first, then use Save As again.")
             return false
         }
         do {
@@ -2722,7 +2723,7 @@ final class WorkspaceModel {
             for pane in panes(holding: destination) { removeTab(destination, from: pane) }
         }
         buffers[source] = nil
-        buffers[destination] = makeBuffer(for: destination)
+        buffers[destination] = makeBuffer(for: destination, isRestricted: buffer.isRestricted)
         // The tab is on the new file now: a `based --wait` on it ends when that tab closes (#136).
         CLIBridge.shared.tabMoved(source, to: destination)
         let holders = panes(holding: source)
@@ -2752,7 +2753,7 @@ final class WorkspaceModel {
     }
 
     /// A scratch window's tabs, panes, focus and terminals, taken over by the project window it became: the saved file
-    /// opens afresh from disk, the untitled tabs keep their text (new buffers: the old ones' editors belong to
+    /// opens afresh from disk, with the edits it had, the untitled tabs keep their text (new buffers: the old ones' editors belong to
     /// the old window's views, so undo history and cursor are not carried).
     func adoptTabs(of scratch: WorkspaceModel) {
         for (url, old) in scratch.buffers {
@@ -2763,7 +2764,7 @@ final class WorkspaceModel {
                 watchKeptText(of: buffer)
                 buffers[url] = buffer
             } else {
-                buffers[url] = makeBuffer(for: url, named: old.name)
+                buffers[url] = adopted(old, at: url)
             }
         }
         // The shells keep running: a first save must not end what the user started in the terminal.
@@ -2782,14 +2783,42 @@ final class WorkspaceModel {
         }
     }
 
+    /// A scratch window's tab on a saved file, opened afresh, with the unsaved edits it had on top (#153): put back as
+    /// hot exit puts them back at launch, so a file that changed or went meanwhile is said to have.
+    private func adopted(_ old: EditorBuffer, at url: URL) -> EditorBuffer {
+        guard old.needsSaving, let text = old.textController?.textView.string else {
+            return makeBuffer(for: url, named: old.name, isRestricted: old.isRestricted)
+        }
+        let disk = try? Data(contentsOf: url)
+        guard let disk else {
+            let buffer = wire(EditorBuffer(recovering: url, text: text, encoding: old.encoding, hasByteOrderMark: old.hasByteOrderMark))
+            if old.isRestricted { buffer.restrictForOutsideOpen() }
+            return buffer
+        }
+        let buffer = makeBuffer(for: url, named: old.name, isRestricted: old.isRestricted)
+        buffer.restoreEdits(text, encoding: old.encoding, hasByteOrderMark: old.hasByteOrderMark, basedOn: old.baseDigest,
+                            changedOnDisk: old.baseDigest.map(HotExit.hex) != HotExit.digest(of: disk))
+        return buffer
+    }
+
+    /// Whether renaming or moving `old` to `new` would put one of its tabs in the place of another tab, whose text is
+    /// then lost; says so.
+    private func coversOpenTab(from old: URL, to new: URL) -> Bool {
+        let move = FileMove(from: old.path(percentEncoded: false), to: new.path(percentEncoded: false))
+        guard let covered = move.covered(open: buffers.keys.filter { !$0.isUntitled }.map { $0.path(percentEncoded: false) })
+        else { return false }
+        showAlert("“\((covered as NSString).lastPathComponent)” is open, and its file was deleted.",
+                  info: "Its text is only in that tab. Save or close it first.")
+        return true
+    }
+
     /// Points tabs at their new location after a rename.
     private func retargetBuffers(from old: URL, to new: URL) {
-        let oldPath = old.path(percentEncoded: false).trimmingTrailingSlash
-        let newPath = new.path(percentEncoded: false).trimmingTrailingSlash
+        let move = FileMove(from: old.path(percentEncoded: false), to: new.path(percentEncoded: false))
         func moved(_ url: URL) -> URL? {
-            let path = url.path(percentEncoded: false)
-            guard path == oldPath || path.hasPrefix(oldPath + "/") else { return nil }
-            return Self.normalized(URL(filePath: newPath + path.dropFirst(oldPath.count)), isDirectory: url.hasDirectoryPath)
+            move.target(of: url.path(percentEncoded: false)).map {
+                Self.normalized(URL(filePath: $0), isDirectory: url.hasDirectoryPath)
+            }
         }
         for (url, buffer) in buffers {
             guard let target = moved(url) else { continue }
@@ -2834,7 +2863,9 @@ final class WorkspaceModel {
     /// positions (unless turned off in Settings).
     private func restoreSession() {
         guard EditorSettings.shared.restoresTabs,
-              let session = ProjectSessionStore.session(for: rootURL) else { return }
+              let session = ProjectSessionStore.session(for: rootURL)
+                ?? formerRoots.lazy.compactMap({ ProjectSessionStore.session(for: URL(filePath: $0, directoryHint: .isDirectory)) }).first
+        else { return }
         isRestoringSession = true
         defer { isRestoringSession = false }
 
@@ -2852,7 +2883,7 @@ final class WorkspaceModel {
             guard buffers[url] == nil,
                   FileManager.default.fileExists(atPath: url.path(percentEncoded: false), isDirectory: &isDirectory),
                   !isDirectory.boolValue else { continue }
-            let buffer = makeBuffer(for: url)
+            let buffer = makeBuffer(for: url, isRestricted: tab.isRestricted == true)
             buffer.awaitsPreferredView = true
             buffers[url] = buffer
             reopened[tab.path] = url
@@ -2913,7 +2944,8 @@ final class WorkspaceModel {
             return ProjectSession.Tab(
                 path: relativePath(of: url),
                 cursor: controller?.cursorLocation,
-                topLine: controller?.savedTopLine
+                topLine: controller?.savedTopLine,
+                isRestricted: buffers[url]?.isRestricted == true ? true : nil
             )
         }
         func path(_ url: URL?) -> String? {
@@ -2967,9 +2999,11 @@ final class WorkspaceModel {
     private struct BackupStamp: Equatable {
         let buffer: ObjectIdentifier
         let revision: Int
+        /// The version of the file the text is based on: Keep My Edits changes it, not the text (#137).
+        let base: Data?
 
         /// A write that failed: the copy on disk, if any, is older than any revision, and still this window's to delete.
-        var failed: BackupStamp { BackupStamp(buffer: buffer, revision: .min) }
+        var failed: BackupStamp { BackupStamp(buffer: buffer, revision: .min, base: base) }
     }
 
     /// The copies this window wrote or took back at launch: the only ones it ever deletes.
@@ -2988,6 +3022,8 @@ final class WorkspaceModel {
     @ObservationIgnored private var isRestoringBackups = false
 
     private var backupRoot: String { rootURL.path(percentEncoded: false).trimmingTrailingSlash }
+    /// Where the project's folder was before it was moved or renamed.
+    private var formerRoots: [String] { RecentProjectsStore.shared.formerPaths(ofProjectAt: backupRoot) }
 
     private func watchKeptText(of buffer: EditorBuffer) {
         buffer.onKeptTextChange = { [weak self, weak buffer] in
@@ -3017,7 +3053,7 @@ final class WorkspaceModel {
     }
 
     private func stamp(of buffer: EditorBuffer) -> BackupStamp {
-        BackupStamp(buffer: ObjectIdentifier(buffer), revision: buffer.textRevision)
+        BackupStamp(buffer: ObjectIdentifier(buffer), revision: buffer.textRevision, base: buffer.baseDigest)
     }
 
     private func backupEntry(of buffer: EditorBuffer) -> HotExit.Entry? {
@@ -3031,7 +3067,7 @@ final class WorkspaceModel {
             baseDigest: buffer.baseDigest.map(HotExit.hex),
             cursor: controller.cursorLocation,
             topLine: controller.savedTopLine,
-            savedAt: .now
+            savedAt: .now, isRestricted: buffer.isRestricted ? true : nil
         )
     }
 
@@ -3116,6 +3152,7 @@ final class WorkspaceModel {
     /// can't be put back stays for a later launch.
     private func restoreBackups() {
         guard let store = HotExit.Store.shared else { return }
+        for former in formerRoots { store.adopt(from: former, to: backupRoot) }
         let found = store.entries(root: backupRoot).sorted { $0.entry.savedAt < $1.entry.savedAt }
         guard !found.isEmpty else { return }
         isRestoringBackups = true
@@ -3148,8 +3185,9 @@ final class WorkspaceModel {
                     guard buffers[url] == nil else { continue }
                     buffer = wire(EditorBuffer(recovering: url, text: entry.text, encoding: encoding,
                                                hasByteOrderMark: entry.hasByteOrderMark))
+                    if entry.isRestricted == true { buffer.restrictForOutsideOpen() }
                 case .edits, .editsOverChangedFile:
-                    buffer = buffers[url] ?? makeBuffer(for: url)
+                    buffer = buffers[url] ?? makeBuffer(for: url, isRestricted: entry.isRestricted == true)
                     guard buffer.textController != nil else { continue }
                     buffer.restoreEdits(entry.text, encoding: encoding, hasByteOrderMark: entry.hasByteOrderMark,
                                         basedOn: entry.baseDigest.flatMap(HotExit.data(fromHex:)),
@@ -3314,7 +3352,7 @@ final class WorkspaceModel {
             : "Programs are still running in \(running.count) terminals of “\(name)”. End them?"
         alert.informativeText = "Closing stops them, and what they have not saved is lost."
         alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "End and Close")
+        alert.addButton(withTitle: "End and Close").makeDestructiveChoice()
         alert.beginSheetModal(for: window) { completion($0 == .alertSecondButtonReturn) }
     }
 

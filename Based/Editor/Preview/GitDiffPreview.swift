@@ -45,7 +45,7 @@ nonisolated enum GitDiffHTMLRenderer {
     }
 
     private static func note(_ text: String) -> String {
-        "<p class=\"note\">\(MarkdownHTMLRenderer.escape(text))</p>"
+        "<p class=\"note\">\(HTMLText.escape(text))</p>"
     }
 
     /// One row of the page: a line of the old text, of the new, or of both.
@@ -106,7 +106,7 @@ nonisolated enum GitDiffHTMLRenderer {
         // Room for the longest line number, so the code starts in one column.
         let digits = max(String(max(oldLines.count, newLines.count)).count, 3)
         var html = "<div class=\"diff\(sideBySide ? " split" : "")\" style=\"--digits: \(digits)\">"
-        let action = diff.canRewrite ? options.changeAction.map(MarkdownHTMLRenderer.escape) : nil
+        let action = diff.canRewrite ? options.changeAction.map(HTMLText.escape) : nil
 
         func oldCode(_ line: GitDiff.Line) -> String {
             line.old.flatMap { oldLines.indices.contains($0 - 1) ? oldLines[$0 - 1] : nil } ?? ""
@@ -243,7 +243,7 @@ nonisolated enum GitDiffHTMLRenderer {
                 while runEnd < bounds.upperBound,
                       kinds.map({ $0[runEnd] == $0[runStart] }) ?? true,
                       (mark?.contains(runEnd) ?? false) == isMarked { runEnd += 1 }
-                var piece = MarkdownHTMLRenderer.escape(String(decoding: units[runStart..<runEnd], as: UTF16.self))
+                var piece = HTMLText.escape(String(decoding: units[runStart..<runEnd], as: UTF16.self))
                 if let kind = kinds?[runStart] { piece = "<span class=\"tok-\(kind)\">\(piece)</span>" }
                 html += isMarked ? "<u>\(piece)</u>" : piece
                 runStart = runEnd
@@ -291,6 +291,8 @@ final class GitDiffPreview: NSObject, WKNavigationDelegate {
     private var shownCSS: String?
     /// Where to scroll to once a refreshed page has loaded.
     private var pendingScroll: CGPoint?
+    /// Which navigations are the page `load` asked for.
+    private let ownPage = OwnPageNavigation()
 
     override init() {
         let configuration = WKWebViewConfiguration()
@@ -388,10 +390,12 @@ final class GitDiffPreview: NSObject, WKNavigationDelegate {
     private func load(_ body: String) {
         let css = Self.css
         shownCSS = css
-        webView.loadHTMLString("""
+        // The policy: nothing in the page loads anything, the style sheet apart.
+        ownPage.started(webView.loadHTMLString("""
         <!doctype html>
-        <html><head><meta charset="utf-8"><style>\(css)</style></head><body>\(body)</body></html>
-        """, baseURL: nil)
+        <html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; \
+        style-src 'unsafe-inline'"><style>\(css)</style></head><body>\(body)</body></html>
+        """, baseURL: nil))
     }
 
     // MARK: WKNavigationDelegate
@@ -414,13 +418,24 @@ final class GitDiffPreview: NSObject, WKNavigationDelegate {
         preferences: WKWebpagePreferences,
         decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
     ) {
-        // A link over a change: act on it, and stay on the page.
-        if let url = navigationAction.request.url, url.scheme == Self.changeScheme,
+        // A link over a change: act on it, and stay on the page. Only when it was clicked: a page can also send itself on.
+        if navigationAction.navigationType == .linkActivated,
+           let url = navigationAction.request.url, url.scheme == Self.changeScheme,
            let number = Int(url.absoluteString.dropFirst(Self.changeScheme.count + 1)), let rendered {
             act(onChange: number, of: rendered.diff, request: rendered.request)
         }
-        // Only the pages loaded here; the code shown may hold anything.
-        decisionHandler(navigationAction.navigationType == .other ? .allow : .cancel, preferences)
+        // Only the page `load` asked for; the code shown may hold anything.
+        decisionHandler(ownPage.allows(navigationAction) ? .allow : .cancel, preferences)
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { ownPage.didEnd(navigation) }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        ownPage.didEnd(navigation)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        ownPage.didEnd(navigation)
     }
 
     /// Staging or unstaging a change writes the index from the texts on the page,

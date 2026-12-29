@@ -43,7 +43,7 @@ final class SettingsFile {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         if FileManager.default.fileExists(atPath: Self.url.path(percentEncoded: false)) {
             apply()
-        } else {
+        } else if SettingsDisk.createsAtLaunch(Self.url) {
             write()
         }
         watcher = ProjectWatcher(url: folder) { [weak self] _ in self?.fileDidChange() } onGitChange: {}
@@ -89,8 +89,15 @@ final class SettingsFile {
     // MARK: Reading
 
     private func apply() {
-        // A file deleted holds no edit to keep: the next change writes it again.
-        guard let data = try? Data(contentsOf: Self.url) else { isUnreadable = false; return }
+        let data: Data
+        do {
+            // A file deleted holds no edit to keep: the next change writes it again.
+            guard let text = try SettingsDisk.read(Self.url) else { isUnreadable = false; return }
+            data = text
+        } catch {
+            saysUnreadable(error)
+            return
+        }
         guard data != known else { return }
         // Someone else's edit, now the text Based knows: a later return to what Based wrote before (an Undo, a value
         // edited back) differs from it, so it is an edit too, not Based's own write coming back (#87).
@@ -143,6 +150,13 @@ final class SettingsFile {
         if let weight { values["icon.weight"] = weight }
     }
 
+    private func saysUnreadable(_ error: Error) {
+        problem = "settings.toml can’t be read, so changes in Settings aren’t saved: \(error.localizedDescription)"
+        isUnreadable = true
+        // Read again once it can be, also when it still holds what Based last saw.
+        known = nil
+    }
+
     private static func describe(_ value: Any) -> String {
         if value is NSNull { return "null" }
         if let string = value as? String { return "“\(string)”" }
@@ -153,7 +167,11 @@ final class SettingsFile {
 
     private func write() {
         let data = rendered()
-        let disk = try? Data(contentsOf: Self.url)
+        let disk: Data?
+        do { disk = try SettingsDisk.read(Self.url) } catch {
+            saysUnreadable(error)
+            return
+        }
         switch SettingsDisk.plan(new: data, disk: disk, known: known) {
         case .unchanged:
             known = disk

@@ -64,10 +64,10 @@ final class SyntaxHighlighter {
             guard !Task.isCancelled, let self, let storage = self.textView?.textStorage,
                   storage.length <= Self.maxLength else { return }
 
-            let text = self.snapshot(of: storage)
-            let tokens = await Task.detached(priority: .userInitiated) {
-                tokenizer.tokenize(text)
-            }.value
+            // Safe to read from another thread: the copy never changes.
+            nonisolated(unsafe) let text = self.snapshot(of: storage)
+            // Cancelled by the next edit: on a large file the passes of a burst of typing would run side by side.
+            let tokens = await runDetached { tokenizer.tokenize(text) }
 
             guard !Task.isCancelled, expected == self.generation else { return }
             self.apply(tokens)
