@@ -158,6 +158,7 @@ nonisolated enum CodeStats {
         git.executableURL = URL(filePath: "/usr/bin/git")
         git.arguments = Git.hardening + Git.noHooks + ["ls-files", "--cached", "--others", "--exclude-standard", "-z"]
         git.currentDirectoryURL = root
+        git.environment = Git.environment
         let pipe = Pipe()
         git.standardOutput = pipe
         git.standardError = FileHandle.nullDevice

@@ -608,11 +608,9 @@ final class WorkspaceModel {
     /// Starts a terminal in a new last tab, and makes it the one the card shows.
     @discardableResult
     private func makeTerminal() -> TerminalSession {
-        // Not in a folder whose git config runs programs: a prompt that shows git status (starship,
-        // powerlevel10k) would run them as the shell starts. Home instead; the window has said why it runs no git.
-        let untrusted = !isScratch && Git.untrustedReason(for: rootURL) != nil
+        // Home for a folder the git gate refuses; the window has said why it runs no git.
         let home = URL(filePath: RealHome.path, directoryHint: .isDirectory)
-        let terminal = TerminalSession(directory: isScratch || untrusted ? home : rootURL)
+        let terminal = TerminalSession(directory: isScratch ? home : Git.shellFolder(for: rootURL, home: home))
         bind(terminal)
         terminals.append(terminal)
         self.terminal = terminal

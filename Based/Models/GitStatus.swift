@@ -38,6 +38,18 @@ nonisolated struct GitRepository: Sendable, Equatable {
     let prefix: String
 
     static func locate(containing root: URL) -> GitRepository? {
+        if case .repository(let repository) = place(of: root) { repository } else { nil }
+    }
+
+    enum Place {
+        case none
+        case repository(GitRepository)
+        /// git may find a repository here that Based does not use, and why.
+        case unusable(String)
+    }
+
+    /// What git finds from `root` up: at each level `.git` first, then whether the folder is a git folder itself.
+    static func place(of root: URL) -> Place {
         let files = FileManager.default
         // From where the folder really is, as git looks from there too: reached
         // through a symlink, its place in the repository is the one git names
@@ -49,27 +61,74 @@ nonisolated struct GitRepository: Sendable, Equatable {
             var isDirectory: ObjCBool = false
             if files.fileExists(atPath: dotGit, isDirectory: &isDirectory) {
                 let directory = isDirectory.boolValue ? dotGit : linkedGitDirectory(in: dotGit, of: folder)
-                guard let directory else { return nil }
-                return GitRepository(
+                guard let directory else { return .unusable("\(dotGit) doesn’t name its git folder") }
+                return .repository(GitRepository(
                     gitDirectory: canonicalPath(directory),
                     prefix: below.isEmpty ? "" : below.joined(separator: "/") + "/"
-                )
+                ))
+            }
+            if resemblesGitDirectory(folder) {
+                return .unusable("\(folder) is a git folder itself, which Based doesn’t open as a project")
             }
             let parent = (folder as NSString).deletingLastPathComponent
-            guard parent != folder, !parent.isEmpty else { return nil }
+            guard parent != folder, !parent.isEmpty else { return .none }
             below.insert((folder as NSString).lastPathComponent, at: 0)
             folder = parent
         }
     }
 
-    /// The folder a `.git` file names ("gitdir: <path>"), relative to its own folder.
+    /// The folder a `.git` file names ("gitdir: <path>"), relative to its own folder, read as git reads it.
     static func linkedGitDirectory(in file: String, of folder: String) -> String? {
-        guard let text = try? String(contentsOfFile: file, encoding: .utf8),
-              let line = text.split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix("gitdir:") })
-        else { return nil }
-        let path = line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespaces)
-        guard !path.isEmpty else { return nil }
+        guard let path = pointer(in: file, after: "gitdir: ") else { return nil }
         return path.hasPrefix("/") ? path : (folder as NSString).appendingPathComponent(path)
+    }
+
+    /// What a one-line pointer file of git's (`.git`, `commondir`) says after `prefix`: all up to the line ends at its
+    /// end or the first NUL. `nil` when it does not start with `prefix`, says nothing, or is not UTF-8.
+    static func pointer(in file: String, after prefix: String) -> String? {
+        var info = stat()
+        // Reading a pipe would wait for ever.
+        guard stat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+              var bytes = FileManager.default.contents(atPath: file), bytes.starts(with: Data(prefix.utf8)) else { return nil }
+        bytes = bytes.dropFirst(prefix.utf8.count)
+        while let last = bytes.last, last == 0x0A || last == 0x0D { bytes.removeLast() }
+        let path = bytes.prefix { $0 != 0 }
+        return path.isEmpty ? nil : String(data: Data(path), encoding: .utf8)
+    }
+
+    /// Whether git could take `folder` for a repository's folder. Looser than git, where `isGitDirectory` is stricter:
+    /// each errs on the side of no git.
+    static func resemblesGitDirectory(_ folder: String) -> Bool {
+        func has(_ name: String) -> Bool {
+            var info = stat()
+            return lstat((folder as NSString).appendingPathComponent(name), &info) == 0
+        }
+        return has("HEAD") && (has("commondir") || (has("objects") && has("refs")))
+    }
+
+    /// Whether `directory` is complete enough for git to use it as a repository's folder.
+    static func isGitDirectory(_ directory: String) -> Bool {
+        let files = FileManager.default
+        let directory = directory as NSString
+        var common = directory as String
+        let commonFile = directory.appendingPathComponent("commondir")
+        if files.fileExists(atPath: commonFile) {
+            guard let path = pointer(in: commonFile, after: "") else { return false }
+            common = path.hasPrefix("/") ? path : directory.appendingPathComponent(path)
+        }
+        for part in ["objects", "refs"] {
+            var isFolder: ObjCBool = false
+            let path = (common as NSString).appendingPathComponent(part)
+            guard files.fileExists(atPath: path, isDirectory: &isFolder), isFolder.boolValue,
+                  files.isExecutableFile(atPath: path) else { return false }
+        }
+        let head = directory.appendingPathComponent("HEAD")
+        // The old form, a link to the branch's file.
+        if let target = try? files.destinationOfSymbolicLink(atPath: head) { return target.hasPrefix("refs/") }
+        guard let text = files.contents(atPath: head) else { return false }
+        if text.starts(with: Data("ref: refs/".utf8)) { return true }
+        let hash = text.prefix { $0 != 0x0A && $0 != 0x0D }
+        return (hash.count == 40 || hash.count == 64) && hash.allSatisfy { Character(UnicodeScalar($0)).isHexDigit }
     }
 
     /// With symlinks resolved the way the kernel does (`/tmp` to `/private/tmp`,
@@ -610,6 +669,8 @@ nonisolated enum Git {
         "-c", "core.fsmonitor=false", "-c", "protocol.ext.allow=never",
         // A submodule's own config is gated too (`configFiles`); not going into submodules is a second layer.
         "-c", "submodule.recurse=false", "-c", "fetch.recurseSubmodules=false",
+        // Only the repository `locate` finds.
+        "-c", "safe.bareRepository=explicit",
     ]
 
     /// Hooks off, for what Based runs on its own (reads, the quiet fetch): a fetch runs `reference-transaction`, and
@@ -632,7 +693,15 @@ nonisolated enum Git {
     /// anything: `git config --file` follows no includes. The user's own (global, system) config is theirs and is
     /// not looked at.
     static func untrustedReason(for folder: URL) -> String? {
-        guard let repository = GitRepository.locate(containing: folder) else { return nil }
+        let repository: GitRepository
+        switch GitRepository.place(of: folder) {
+        case .none: return nil
+        case .unusable(let reason): return reason
+        case .repository(let found): repository = found
+        }
+        guard GitRepository.isGitDirectory(repository.gitDirectory) else {
+            return "\(repository.gitDirectory) is not a complete git folder"
+        }
         let (files, problem) = configFiles(of: repository, folder: folder)
         if let problem { return problem }
         let stamp = files.map { (try? FileManager.default.attributesOfItem(atPath: $0)[.modificationDate] as? Date) ?? .distantPast }
@@ -661,6 +730,12 @@ nonisolated enum Git {
         return reason
     }
 
+    /// Where a new shell starts: in `folder`, or in `home` when the gate refuses it. A prompt that shows git status
+    /// (starship, powerlevel10k) runs git as the shell starts.
+    static func shellFolder(for folder: URL, home: URL) -> URL {
+        untrustedReason(for: folder) == nil ? folder : home
+    }
+
     private static let trustLock = NSLock()
     nonisolated(unsafe) private static var trustCache: [String: (stamp: [Date], reason: String?)] = [:]
 
@@ -672,49 +747,105 @@ nonisolated enum Git {
         let directory = repository.gitDirectory as NSString
         var configs = [directory.appendingPathComponent("config"), directory.appendingPathComponent("config.worktree")]
         var gitDirectories = [repository.gitDirectory]
-        if let common = try? String(contentsOfFile: directory.appendingPathComponent("commondir"), encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines), !common.isEmpty {
+        var shared = repository.gitDirectory
+        if let common = GitRepository.pointer(in: directory.appendingPathComponent("commondir"), after: "") {
             let path = common.hasPrefix("/") ? common : directory.appendingPathComponent(common)
             configs.append((path as NSString).appendingPathComponent("config"))
             gitDirectories.append(path)
+            shared = path
         }
         for gitDirectory in gitDirectories {
-            let modules = (gitDirectory as NSString).appendingPathComponent("modules")
-            guard let walk = files.enumerator(atPath: modules) else { continue }
-            while let path = walk.nextObject() as? String {
-                if (path as NSString).lastPathComponent == "config" {
-                    configs.append((modules as NSString).appendingPathComponent(path))
-                }
-            }
+            configs += moduleConfigs(in: (gitDirectory as NSString).appendingPathComponent("modules"))
         }
         // The working tree's top: the folder without its path inside the tree.
         var top = GitRepository.canonicalPath(folder.path(percentEncoded: false)).trimmingTrailingSlash
         for _ in repository.prefix.split(separator: "/") { top = (top as NSString).deletingLastPathComponent }
+        if let problem = disagreement(at: top, of: repository.gitDirectory, shared: shared) { return (configs, problem) }
         let allowed = gitDirectories.map { GitRepository.canonicalPath(($0 as NSString).appendingPathComponent("modules")) }
-        if let problem = submodules(in: top, allowed: allowed, depth: 0, configs: &configs) {
+        if let problem = submodules(in: top, of: repository.gitDirectory, allowed: allowed, depth: 0, configs: &configs) {
             return (configs, problem)
         }
         return (configs, nil)
     }
 
-    /// Every submodule of the working tree at `top`, and theirs in turn: a submodule cloned in place adds its own
-    /// config (and its `modules/`); one whose `.git` file points anywhere but a `modules/` folder the gate reads, or
-    /// whose path leaves the working tree, is a problem, as its config would be read by git and not by the gate.
-    private static func submodules(in top: String, allowed: [String], depth: Int, configs: inout [String]) -> String? {
-        let files = FileManager.default
-        let gitmodules = (top as NSString).appendingPathComponent(".gitmodules")
-        guard files.fileExists(atPath: gitmodules) else { return nil }
-        guard depth < 8 else { return "submodules nest deeper than Based reads" }
-        guard let executable,
-              let data = run(executable, hardening + ["config", "--file", gitmodules, "--null", "--list"]) else {
-            return "\(gitmodules) can’t be read"
+    /// What git takes for the working tree at `top`, when it is not what the gate looks at: `gitDirectory` as its git
+    /// folder, `shared` as the one it shares (itself, but for a linked worktree), and `top` as the working tree
+    /// (`core.worktree`). git is asked, as many things can move them; it reads no index for this and runs no hook. Folders
+    /// are compared as files, not by the way they are spelled. An answer is kept until one of the files that decide it
+    /// changes; no answer (git was cancelled, or refuses the folder's owner) is not kept.
+    private static func disagreement(at top: String, of gitDirectory: String, shared: String) -> String? {
+        let key = top + "\0" + gitDirectory + "\0" + shared
+        let stamp = [
+            top + "/.git", gitDirectory + "/commondir", gitDirectory + "/config", gitDirectory + "/config.worktree",
+            shared + "/config",
+        ].map(FileStamp.init(path:))
+        if let known = trustLock.withLock({ placeCache[key] }), known.stamp == stamp { return known.problem }
+        var status: Int32 = -1
+        // The last line is missing, with status 128, for a repository without a working tree.
+        guard let executable, let data = run(
+            executable,
+            hardening + noHooks + ["-C", top, "rev-parse", "--path-format=absolute", "--is-bare-repository", "--git-dir",
+                                   "--git-common-dir", "--show-toplevel"],
+            success: 0...128, status: &status
+        ), status == 0 || status == 128 else { return "git can’t read the repository at \(top)" }
+        let lines = String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        guard lines.count >= 4 else { return "git can’t read the repository at \(top)" }
+        var problem: String?
+        if !isSameFolder(lines[1], gitDirectory) || !isSameFolder(lines[2], shared) {
+            problem = "git uses another git folder at \(top) than the one there"
+        } else if lines[0] != "true", !isSameFolder(lines[3], top) {
+            problem = "core.worktree for \(top) names another folder"
         }
+        trustLock.withLock { placeCache[key] = (stamp, problem) }
+        return problem
+    }
+
+    private static func isSameFolder(_ one: String, _ other: String) -> Bool {
+        var first = stat(), second = stat()
+        return stat(one, &first) == 0 && stat(other, &second) == 0 && first.st_dev == second.st_dev && first.st_ino == second.st_ino
+    }
+
+    nonisolated(unsafe) private static var placeCache: [String: (stamp: [FileStamp], problem: String?)] = [:]
+
+    /// The config files of the submodules git keeps under `modules`.
+    private static func moduleConfigs(in modules: String) -> [String] {
+        guard let walk = FileManager.default.enumerator(atPath: modules) else { return [] }
+        var configs: [String] = []
+        while let path = walk.nextObject() as? String {
+            if ["config", "config.worktree"].contains((path as NSString).lastPathComponent) {
+                configs.append((modules as NSString).appendingPathComponent(path))
+            }
+        }
+        return configs
+    }
+
+    /// Every submodule of the working tree at `top`, whose git folder is `gitDirectory`, and theirs in turn: a submodule
+    /// cloned in place adds its own config (and its `modules/`); one whose `.git` file points anywhere but a `modules/`
+    /// folder the gate reads, or whose path leaves the working tree, is a problem, as its config would be read by git
+    /// and not by the gate. Both the index and `.gitmodules` say where submodules are.
+    private static func submodules(
+        in top: String, of gitDirectory: String, allowed: [String], depth: Int, configs: inout [String]
+    ) -> String? {
+        let files = FileManager.default
+        guard let linked = gitlinks(in: top, of: gitDirectory) else { return "the index of \(top) can’t be read" }
+        var paths = linked
+        let gitmodules = (top as NSString).appendingPathComponent(".gitmodules")
+        if files.fileExists(atPath: gitmodules) {
+            guard let executable,
+                  let data = run(executable, hardening + ["config", "--file", gitmodules, "--null", "--list"]) else {
+                return "\(gitmodules) can’t be read"
+            }
+            for entry in data.split(separator: 0) {
+                let text = String(decoding: entry, as: UTF8.self)
+                let key = String(text.prefix { $0 != "\n" }).lowercased()
+                guard key.hasPrefix("submodule."), key.hasSuffix(".path"), text.contains("\n") else { continue }
+                paths.append(String(text.drop { $0 != "\n" }.dropFirst()))
+            }
+        }
+        guard paths.isEmpty || depth < 8 else { return "submodules nest deeper than Based reads" }
         let inside = top + "/"
-        for entry in data.split(separator: 0) {
-            let text = String(decoding: entry, as: UTF8.self)
-            let key = String(text.prefix { $0 != "\n" }).lowercased()
-            guard key.hasPrefix("submodule."), key.hasSuffix(".path"), text.contains("\n") else { continue }
-            let value = String(text.drop { $0 != "\n" }.dropFirst())
+        var seen = Set<String>()
+        for value in paths where seen.insert(value).inserted {
             // A path that isn't there can't be resolved, so `..` would stay in it and pass the check below.
             guard !value.hasPrefix("/"), !value.split(separator: "/").contains("..") else {
                 return "the submodule path “\(value)” leaves the working tree"
@@ -725,33 +856,67 @@ nonisolated enum Git {
             var isDirectory: ObjCBool = false
             guard files.fileExists(atPath: dotGit, isDirectory: &isDirectory) else { continue }  // not checked out
             var nestedAllowed = allowed
+            var directory = dotGit
             if isDirectory.boolValue {
-                configs.append((dotGit as NSString).appendingPathComponent("config"))
                 let modules = (dotGit as NSString).appendingPathComponent("modules")
-                if let walk = files.enumerator(atPath: modules) {
-                    while let file = walk.nextObject() as? String {
-                        if (file as NSString).lastPathComponent == "config" {
-                            configs.append((modules as NSString).appendingPathComponent(file))
-                        }
-                    }
-                }
+                configs += ["config", "config.worktree"].map { (dotGit as NSString).appendingPathComponent($0) }
+                configs += moduleConfigs(in: modules)
                 nestedAllowed.append(GitRepository.canonicalPath(modules))
             } else {
                 guard let linked = GitRepository.linkedGitDirectory(in: dotGit, of: path) else {
                     return "\(dotGit) doesn’t name its git folder"
                 }
-                let resolved = GitRepository.canonicalPath(linked)
-                guard allowed.contains(where: { resolved.hasPrefix($0 + "/") }) else {
-                    return "the submodule at “\(value)” keeps its git folder outside the repository (\(resolved))"
+                directory = GitRepository.canonicalPath(linked)
+                guard allowed.contains(where: { directory.hasPrefix($0 + "/") }) else {
+                    return "the submodule at “\(value)” keeps its git folder outside the repository (\(directory))"
                 }
             }
-            if let problem = submodules(in: path, allowed: nestedAllowed, depth: depth + 1, configs: &configs) {
+            guard !files.fileExists(atPath: (directory as NSString).appendingPathComponent("commondir")) else {
+                return "the submodule at “\(value)” shares another git folder (commondir)"
+            }
+            if let problem = disagreement(at: path, of: directory, shared: directory) { return problem }
+            if let problem = submodules(in: path, of: directory, allowed: nestedAllowed, depth: depth + 1, configs: &configs) {
                 return problem
             }
         }
         return nil
     }
 
+    /// The submodules the index of the working tree at `top` holds, by path; `nil` when it can't be told. Kept until the
+    /// index changes: the gate is asked before every command.
+    private static func gitlinks(in top: String, of gitDirectory: String) -> [String]? {
+        let index = (gitDirectory as NSString).appendingPathComponent("index")
+        let stamp = FileStamp(path: index)
+        if stamp.number == nil { return FileManager.default.fileExists(atPath: index) ? nil : [] }  // nothing added yet
+        if let known = trustLock.withLock({ gitlinkCache[index] }), known.stamp == stamp { return known.paths }
+        guard let executable, let data = run(
+            executable, hardening + noHooks + ["--no-optional-locks", "-C", top, "ls-files", "--stage", "-z"]
+        ) else { return nil }
+        var paths: [String] = []
+        for entry in data.split(separator: 0) where entry.starts(with: Data("160000 ".utf8)) {
+            guard let tab = entry.firstIndex(of: 0x09),
+                  let path = String(data: Data(entry[entry.index(after: tab)...]), encoding: .utf8) else { return nil }
+            paths.append(path)
+        }
+        trustLock.withLock { gitlinkCache[index] = (stamp, paths) }
+        return paths
+    }
+
+    /// Tells a file that changed or was replaced; all `nil` for one that isn't there.
+    private struct FileStamp: Equatable {
+        let date: Date?
+        let size: Int?
+        let number: Int?
+
+        init(path: String) {
+            let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+            date = attributes?[.modificationDate] as? Date
+            size = attributes?[.size] as? Int
+            number = attributes?[.systemFileNumber] as? Int
+        }
+    }
+
+    nonisolated(unsafe) private static var gitlinkCache: [String: (stamp: FileStamp, paths: [String])] = [:]
 
     /// Config sections only `git difftool` and `git mergetool` read.
     static let toolOnlySections: Set<String> = ["difftool", "mergetool"]
@@ -767,6 +932,8 @@ nonisolated enum Git {
         // `*.command`, `core.alternateRefsCommand`, and every other `*.cmd`.
         if variable.hasSuffix("command") || variable == "cmd" { return true }
         let hasSubsection = parts.count >= 3
+        // Not a name git gives a remote.
+        if section == "remote", hasSubsection, parts[1].hasPrefix("-") { return true }
         switch (section, variable) {
         case ("core", "fsmonitor"):
             // true is git's own daemon, which runs no program of the repository's.
@@ -774,7 +941,7 @@ nonisolated enum Git {
         case ("core", "hookspath"), ("core", "sshcommand"), ("core", "pager"), ("core", "askpass"), ("core", "gitproxy"),
              ("core", "editor"), ("sequence", "editor"), ("diff", "external"), ("uploadpack", "packobjectshook"),
              ("include", "path"), ("includeif", "path"), ("credential", "helper"), ("gpg", "program"),
-             ("remote", "uploadpack"), ("remote", "receivepack"):
+             ("remote", "uploadpack"), ("remote", "receivepack"), ("remote", "vcs"), ("gc", "recentobjectshook"):
             return true
         case ("filter", "clean"), ("filter", "smudge"), ("filter", "process"):
             // Git LFS's own filter, as `git lfs install --local` writes it, runs Git LFS from PATH, not a program the
@@ -819,8 +986,13 @@ nonisolated enum Git {
     /// the system's folders in PATH, so Homebrew's are added: that's where a hook's
     /// tools (git-lfs, node) tend to be. There is no terminal to answer a question
     /// in, so git doesn't ask for a password there; it fails instead.
-    private static let environment: [String: String] = {
+    static let environment: [String: String] = {
         var environment = ProcessInfo.processInfo.environment
+        // Based says where the repository is (`-C`). Started from a git hook or alias, it would inherit another one's.
+        for name in ["DIR", "WORK_TREE", "COMMON_DIR", "INDEX_FILE", "OBJECT_DIRECTORY", "ALTERNATE_OBJECT_DIRECTORIES",
+                     "PREFIX", "NAMESPACE", "CEILING_DIRECTORIES"] {
+            environment["GIT_" + name] = nil
+        }
         let path = (environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":").map(String.init)
         let added = ["/opt/homebrew/bin", "/usr/local/bin"].filter { !path.contains($0) }
         environment["PATH"] = (path + added).joined(separator: ":")

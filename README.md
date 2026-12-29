@@ -45,9 +45,8 @@ The [guide](GUIDE.md) has every feature, all the keyboard shortcuts and the comm
 
 1. Download `Based-<version>.zip` from the latest [release](https://github.com/colangelo/based/releases/latest) and
    unzip it.
-2. Move `Based.app` to Applications and open it.
-3. macOS says it can't check the app, because it is not notarized. Open System Settings › Privacy & Security and click
-   **Open Anyway**. This is needed once per version.
+2. Move `Based.app` to Applications and open it. It is signed and notarized by Apple; macOS asks once whether to open an
+   app from the internet.
 
 The app from GitHub doesn't update itself; new versions are published as releases.
 
