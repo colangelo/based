@@ -25,6 +25,7 @@ nonisolated final class TerminalProcess: @unchecked Sendable {
 
     private let master: Int32
     private let pid: pid_t
+    private let shellName: String
     private let onOutput: @MainActor (Data) -> Void
     private let onExit: @MainActor (Int32) -> Void
 
@@ -138,6 +139,7 @@ nonisolated final class TerminalProcess: @unchecked Sendable {
 
         self.master = master
         self.pid = pid
+        shellName = (shell as NSString).lastPathComponent
         self.onOutput = onOutput
         self.onExit = onExit
         readSource = DispatchSource.makeReadSource(fileDescriptor: master, queue: ioQueue)
@@ -194,11 +196,30 @@ nonisolated final class TerminalProcess: @unchecked Sendable {
         }
     }
 
+    /// The shell the user types to, and the process group in front of its terminal.
+    ///
+    /// It is the process Based started, unless a setup file replaced that shell with a program that runs the real one
+    /// in a terminal of its own (`atuin pty-proxy`): then Based's terminal always has the proxy in front, and only the
+    /// other terminal knows what runs (#175). Looked for only when the process is no longer the shell: zsh's `zpty`
+    /// helpers lead a session on another terminal too.
+    private var shellAndFront: (shell: pid_t, front: pid_t)? {
+        guard !closed else { return nil }
+        let front = tcgetpgrp(master)
+        guard front > 0 else { return nil }
+        if front == pid, Self.programName(of: pid) != shellName {
+            for child in Self.children(of: pid) where getsid(child) == child {
+                guard let info = Self.info(of: child), info.e_tpgid > 0 else { continue }
+                return (child, pid_t(info.e_tpgid))
+            }
+        }
+        return (pid, front)
+    }
+
     /// The folder the program in front is working in: the shell's after a `cd`, or
     /// that of what the shell is running.
     var currentDirectory: URL? {
-        guard !closed else { return nil }
-        for process in [tcgetpgrp(master), pid] where process > 0 {
+        guard let (shell, front) = shellAndFront else { return nil }
+        for process in [front, shell] {
             var info = proc_vnodepathinfo()
             let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
             guard proc_pidinfo(process, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { continue }
@@ -213,8 +234,8 @@ nonisolated final class TerminalProcess: @unchecked Sendable {
     /// The shell itself is in front, not a program it started: the terminal's
     /// foreground process group is the shell's, which leads its own group.
     var isShellInFront: Bool {
-        guard !closed else { return false }
-        return tcgetpgrp(master) == pid
+        guard let (shell, front) = shellAndFront else { return false }
+        return front == shell
     }
 
     /// A program the shell started is running in front (the terminal's foreground
@@ -222,22 +243,27 @@ nonisolated final class TerminalProcess: @unchecked Sendable {
     /// ends both. Other children that run in the background, such as a prompt's
     /// helpers, are not counted.
     var hasRunningJob: Bool {
-        guard !closed else { return false }
-        let front = tcgetpgrp(master)
-        return (front > 0 && front != pid) || hasStoppedChild
+        guard let (shell, front) = shellAndFront else { return false }
+        return front != shell || Self.children(of: shell).contains { Self.info(of: $0)?.pbi_status == UInt32(SSTOP) }
     }
 
-    private var hasStoppedChild: Bool {
+    private static func children(of process: pid_t) -> [pid_t] {
         var children = [pid_t](repeating: 0, count: 256)
         // The buffer's size is in bytes; the result is the number of pids.
-        let count = proc_listchildpids(pid, &children, Int32(children.count * MemoryLayout<pid_t>.size))
-        guard count > 0 else { return false }
-        return children.prefix(Int(count)).contains { child in
-            var info = proc_bsdinfo()
-            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-            return child > 0 && proc_pidinfo(child, PROC_PIDTBSDINFO, 0, &info, size) == size
-                && info.pbi_status == UInt32(SSTOP)
-        }
+        let count = proc_listchildpids(process, &children, Int32(children.count * MemoryLayout<pid_t>.size))
+        return children.prefix(max(0, Int(count))).filter { $0 > 0 }
+    }
+
+    private static func info(of process: pid_t) -> proc_bsdinfo? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        return proc_pidinfo(process, PROC_PIDTBSDINFO, 0, &info, size) == size ? info : nil
+    }
+
+    private static func programName(of process: pid_t) -> String? {
+        var path = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        let length = proc_pidpath(process, &path, UInt32(path.count))
+        return length > 0 ? (String(decoding: path.prefix(Int(length)), as: UTF8.self) as NSString).lastPathComponent : nil
     }
 
     /// Hangs up on the shell and stops reporting its output and its exit.
