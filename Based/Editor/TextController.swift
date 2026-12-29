@@ -1286,7 +1286,7 @@ final class EditorScrollView: NSScrollView {
 
     /// How far what floats over the editor's corner (the status bar, the find widget) keeps from the right
     /// and bottom edges: clear of the scroll bars.
-    static func textAreaInsets(showsMinimap: Bool, wrapsLines: Bool) -> (trailing: CGFloat, bottom: CGFloat) {
+    static func textAreaInsets(wrapsLines: Bool) -> (trailing: CGFloat, bottom: CGFloat) {
         let settings = EditorSettings.shared
         let bar = settings.showsScrollBars
             ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: NSScroller.preferredScrollerStyle) : 0

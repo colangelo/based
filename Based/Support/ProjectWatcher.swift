@@ -4,23 +4,8 @@ import Foundation
 /// Reports changes anywhere under a project folder (FSEvents), batched over a
 /// short delay so a `git checkout` or a build arrives as one callback.
 final class ProjectWatcher {
-    /// What a batch of file events changed.
-    struct Change {
-        /// Something the tree, Find in Project or the file index list, the project folder itself, or the
-        /// repository's ignore rules: all of it is read again.
-        var isListed = false
-        /// The folders whose entries changed, as paths from the project folder ("" for the folder itself),
-        /// dependency and build folders included.
-        var folders: Set<String> = []
-
-        mutating func merge(_ other: Change) {
-            isListed = isListed || other.isListed
-            folders.formUnion(other.folders)
-        }
-    }
-
     private var stream: FSEventStreamRef?
-    private let onChange: (Change) -> Void
+    private let onChange: (ProjectChange) -> Void
     private let onGitChange: () -> Void
     /// The repository's folders, which are outside the project when it is a linked worktree or a folder inside a
     /// bigger repository.
@@ -30,14 +15,14 @@ final class ProjectWatcher {
     /// When `onChange` last ran, the call waiting for the throttle to end and what it will report.
     private var lastChange = Date.distantPast
     private var pendingChange: DispatchWorkItem?
-    private var pending = Change()
+    private var pending = ProjectChange()
     /// At most one call this often, so a running build or `npm install` does not redo the tree every 0.3 s.
     private static let changeInterval: TimeInterval = 1
 
     /// `onChange` is for changes to the project's files. `onGitChange` is for
     /// those that only touch the repository (a commit, staging a file), which leave
     /// the files alone but change their git status. Both run on the main queue.
-    init(url: URL, onChange: @escaping (Change) -> Void, onGitChange: @escaping () -> Void) {
+    init(url: URL, onChange: @escaping (ProjectChange) -> Void, onGitChange: @escaping () -> Void) {
         self.onChange = onChange
         self.onGitChange = onGitChange
         let root = url.path(percentEncoded: false)
@@ -55,10 +40,10 @@ final class ProjectWatcher {
             guard let info else { return }
             let watcher = Unmanaged<ProjectWatcher>.fromOpaque(info).takeUnretainedValue()
             let changed = (unsafeBitCast(paths, to: NSArray.self) as? [String]) ?? []
-            let rootChanged = (0..<count).contains {
-                flags[$0] & FSEventStreamEventFlags(kFSEventStreamEventFlagRootChanged) != 0
-            }
-            MainActor.assumeIsolated { watcher.handle(changed, rootChanged: rootChanged) }
+            // The project folder itself moved, or macOS dropped events and says only where to look again.
+            let whole = FSEventStreamEventFlags(kFSEventStreamEventFlagRootChanged | kFSEventStreamEventFlagMustScanSubDirs)
+            let isWhole = (0..<count).contains { flags[$0] & whole != 0 }
+            MainActor.assumeIsolated { watcher.handle(changed, isWhole: isWhole) }
         }
         guard let stream = FSEventStreamCreate(
             nil, callback, &context,
@@ -79,7 +64,7 @@ final class ProjectWatcher {
     func stop() {
         pendingChange?.cancel()
         pendingChange = nil
-        pending = Change()
+        pending = ProjectChange()
         guard let stream else { return }
         self.stream = nil
         FSEventStreamStop(stream)
@@ -88,27 +73,27 @@ final class ProjectWatcher {
         Unmanaged.passUnretained(self).release()
     }
 
-    private func handle(_ paths: [String], rootChanged: Bool) {
+    private func handle(_ paths: [String], isWhole: Bool) {
         // Git rewrites its own files constantly (index, locks, logs); the working
         // tree changes a checkout makes arrive as their own events. The repository's
         // `info` folder holds `exclude`, whose rules dim files in the tree, so a change
         // there counts.
-        var change = Change(isListed: rootChanged)
+        var change = ProjectChange(isListed: isWhole, isWhole: isWhole)
         for path in paths {
             if git.isIgnoreRules(path) {
-                change.isListed = true
+                change.isWhole = true
                 continue
             }
             guard !git.isGitFile(path) else { continue }
             guard let relative = relativePath(of: path) else {
-                change.isListed = true
+                change.isWhole = true
                 continue
             }
             change.folders.insert(relative)
             // A dependency or build folder is not listed, but an open file or a tracked file may be in it.
             if !isInsideSkippedFolder(relative) { change.isListed = true }
         }
-        if change.isListed || !change.folders.isEmpty {
+        if change.isWhole || change.isListed || !change.folders.isEmpty {
             changed(change)
         } else if paths.contains(where: git.changesStatus) {
             onGitChange()
@@ -117,7 +102,7 @@ final class ProjectWatcher {
 
     /// Runs `onChange` now, or when the throttle ends if it ran less than `changeInterval` ago, with every
     /// change since the last call.
-    private func changed(_ change: Change) {
+    private func changed(_ change: ProjectChange) {
         pending.merge(change)
         let wait = Self.changeInterval - Date().timeIntervalSince(lastChange)
         guard wait > 0 else {
@@ -136,7 +121,7 @@ final class ProjectWatcher {
 
     private func flush() {
         let change = pending
-        pending = Change()
+        pending = ProjectChange()
         lastChange = Date()
         onChange(change)
     }

@@ -49,7 +49,6 @@ struct CursorSettingsControls: View {
 /// When the preview's cursor is on, and how far a move has got.
 enum CursorPreviewMotion {
     static let glideDuration: TimeInterval = 0.1
-    static let cometDuration: TimeInterval = CometStreak.duration
 
     /// On for a half period, then off, from `lastActivity` (a move or a change of setting shows it at once).
     static func isOn(at now: Date, since lastActivity: Date, blink: CursorBlink) -> Bool {

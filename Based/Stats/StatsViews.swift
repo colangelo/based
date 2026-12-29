@@ -10,13 +10,9 @@ import SwiftUI
 /// background: it takes no clicks and the bubble keeps its size and place.
 struct StatusBubbleHover: ViewModifier {
     let color: Color
-    /// Forces the hovered state, for rendering it without a pointer.
-    var forced: Bool?
 
-    @State private var isHovering = false
+    @State private var hovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var hovered: Bool { forced ?? isHovering }
 
     /// In a little slower than out; Reduce Motion gets a plain short fade.
     private var animation: Animation {
@@ -51,7 +47,7 @@ struct StatusBubbleHover: ViewModifier {
                     .accessibilityHidden(true)
             }
             .animation(animation, value: hovered)
-            .onHover { isHovering = $0 }
+            .onHover { hovered = $0 }
     }
 }
 

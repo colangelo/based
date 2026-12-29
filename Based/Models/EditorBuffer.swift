@@ -608,7 +608,7 @@ final class EditorBuffer: Identifiable {
         if newFormat == nil || viewMode == .sideBySide && newFormat?.allowsSideBySide != true { viewMode = .source }
         preview = nil
         if isShowingPreview, let newFormat, let controller = textController {
-            let preview = makePreview(for: controller, format: newFormat)
+            let preview = makePreview(format: newFormat)
             self.preview = preview
             preview.show(controller.textView.string, line: controller.topVisibleLine())
         }
@@ -638,7 +638,7 @@ final class EditorBuffer: Identifiable {
         if viewMode != .preview, mode != .preview { controller.holdPlaceThroughResize() }
         switch (viewMode, mode) {
         case (.source, _):
-            let preview = self.preview ?? makePreview(for: controller, format: format)
+            let preview = self.preview ?? makePreview(format: format)
             self.preview = preview
             // The saved line: a file can open in its preview, its editor not shown yet.
             preview.show(controller.textView.string, line: controller.savedTopLine)
@@ -727,7 +727,7 @@ final class EditorBuffer: Identifiable {
     /// Its window's reading choices, for the Markdown preview (#124).
     var reading: ReadingStyle?
 
-    private func makePreview(for controller: TextController, format: PreviewFormat) -> DocumentPreview {
+    private func makePreview(format: PreviewFormat) -> DocumentPreview {
         // Only its own folder for a file opened from outside; otherwise the git
         // repository it's in, or else the project, so a page can use files beside it
         // without reaching into other repositories inside a broad project.

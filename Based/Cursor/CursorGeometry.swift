@@ -69,7 +69,7 @@ enum CursorGeometry {
               let contentManager = layoutManager.textContentManager,
               let start = contentManager.location(contentManager.documentRange.location, offsetBy: location)
         else { return nil }
-        guard let fragment = fragment(containing: start, in: layoutManager, contentManager: contentManager) else {
+        guard let fragment = fragment(containing: start, in: layoutManager) else {
             // An empty document has no layout fragment: its one line is the font's, at the top.
             guard location == 0 else { return nil }
             // TextKit puts the line's spacing above the letters and the baseline the descender, rounded up, above
@@ -113,8 +113,8 @@ enum CursorGeometry {
     /// The layout fragment that holds `location`, or the last one when it is at the end of the text (a
     /// location at the end is in no fragment's range, except the empty line after a final newline).
     @MainActor
-    private static func fragment(containing location: NSTextLocation, in layoutManager: NSTextLayoutManager,
-                                 contentManager: NSTextContentManager) -> NSTextLayoutFragment? {
+    private static func fragment(containing location: NSTextLocation, in layoutManager: NSTextLayoutManager)
+        -> NSTextLayoutFragment? {
         if let fragment = layoutManager.textLayoutFragment(for: location) { return fragment }
         var last: NSTextLayoutFragment?
         layoutManager.enumerateTextLayoutFragments(from: layoutManager.documentRange.endLocation,

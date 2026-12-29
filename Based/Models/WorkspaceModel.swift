@@ -276,7 +276,7 @@ final class WorkspaceModel {
             watcher = ProjectWatcher(url: rootURL) { [weak self] change in
                 self?.filesChanged(change)
             } onGitChange: { [weak self] in
-                self?.git.refresh()
+                self?.filesChanged(ProjectChange(isGit: true))
             }
         }
         git.onChange = { [weak self] in
@@ -1560,6 +1560,8 @@ final class WorkspaceModel {
     /// Expands the folders above `url` so its row exists, selects it and asks the
     /// tree to scroll to it.
     func reveal(_ url: URL) {
+        // A file opened from outside is revealed before its window comes to the front.
+        catchUp()
         let rootComponents = rootURL.standardizedFileURL.pathComponents
         let components = url.standardizedFileURL.pathComponents
         guard components.starts(with: rootComponents) else { return }
@@ -1606,17 +1608,18 @@ final class WorkspaceModel {
     func refresh() {
         refreshCount &+= 1
         guard !isScratch else { return }
+        _ = unseen.catchUp()  // all of it is read below
         // A folder's icon may have been changed in Finder: asked for, or as Based comes back to the front.
         FolderIcons.shared.reload()
         reread()
     }
 
-    /// Re-reads the tree and checks open files against the disk.
-    private func reread() {
+    /// Re-reads the tree, or only its folders that changed, and checks open files against the disk.
+    private func reread(only folders: Set<String>? = nil) {
         var isFolder: ObjCBool = false
         let rootPath = rootURL.path(percentEncoded: false)
         isRootMissing = !(FileManager.default.fileExists(atPath: rootPath, isDirectory: &isFolder) && isFolder.boolValue)
-        root.reload()
+        if let folders { root.reload(folders: folders) } else { root.reload() }
         syncOpenFilesWithDisk()
         // A hidden search panel searches again when it's shown (showSearch, toggleSidebar).
         if isSearchShown { search.refresh() } else { search.markStale() }
@@ -1627,22 +1630,47 @@ final class WorkspaceModel {
         if treeFilterResult != nil { scheduleTreeFilter(after: .milliseconds(300)) }
     }
 
-    /// Files changed on disk (`ProjectWatcher`).
-    private func filesChanged(_ change: ProjectWatcher.Change) {
+    /// What changed on disk while nobody could see the window.
+    @ObservationIgnored private var unseen = UnseenChanges()
+
+    /// Files or the repository changed on disk (`ProjectWatcher`). Open files follow at once in any window, as their
+    /// text may be saved or kept; the tree, search and git status wait until the window can be seen.
+    private func filesChanged(_ change: ProjectChange) {
         let rootPath = rootURL.path(percentEncoded: false).trimmingTrailingSlash
         FolderIcons.shared.forget(Set(change.folders.map { $0.isEmpty ? rootPath : rootPath + "/" + $0 }))
-        guard !change.isListed else {
-            reread()
-            return
-        }
-        // Only inside dependency or build folders, which search and the file index skip: instead of the whole
-        // tree, read again just those folders if they are expanded in it, and check open files and git status.
-        for folder in change.folders {
-            node(for: rootURL.appending(path: folder, directoryHint: .isDirectory))?.reload()
-        }
+        if let change = unseen.follow(change, isSeen: isSeen) { follow(change) } else { syncOpenFilesWithDisk() }
+    }
+
+    /// Without a window yet, it is about to be shown.
+    private var isSeen: Bool { window.map { $0.occlusionState.contains(.visible) } ?? true }
+
+    /// Another app may have changed anything meanwhile, folder icons too: all is read again, in a window nobody can see
+    /// once it is seen.
+    func basedCameToFront() {
+        guard !isSeen, !isScratch else { return refresh() }
         syncOpenFilesWithDisk()
-        git.refresh()
-        refreshShownChanges()
+        _ = unseen.follow(ProjectChange(isListed: true, isWhole: true), isSeen: false)
+    }
+
+    /// The window can be seen again, or became key. Both are asked for: a window that is key is in use, whatever macOS
+    /// last said of what covers it.
+    func catchUp() {
+        if let change = unseen.catchUp() { follow(change) }
+    }
+
+    private func follow(_ change: ProjectChange) {
+        if change.isListed || change.isWhole {
+            reread(only: change.isWhole ? nil : change.folders)
+        } else if change.folders.isEmpty {
+            git.refresh()
+        } else {
+            // Only inside dependency or build folders, which search and the file index skip: read again just those
+            // folders, and check open files and git status.
+            root.reload(folders: change.folders)
+            syncOpenFilesWithDisk()
+            git.refresh()
+            refreshShownChanges()
+        }
     }
 
     // MARK: Tree filter

@@ -214,7 +214,19 @@ struct KeyWindowTracker: NSViewRepresentable {
                 self, selector: #selector(keyStateDidChange),
                 name: NSWindow.didResignKeyNotification, object: window
             )
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(visibilityDidChange),
+                name: NSWindow.didChangeOcclusionStateNotification, object: window
+            )
             if window.isKeyWindow { keyStateDidChange() }
+        }
+
+        /// The window came out from behind others, off the Dock or from another Space, or went.
+        @objc private func visibilityDidChange() {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, window?.occlusionState.contains(.visible) == true else { return }
+                workspace?.catchUp()
+            }
         }
 
         /// Published a turn later: this is reached in the middle of a SwiftUI view update
@@ -230,6 +242,7 @@ struct KeyWindowTracker: NSViewRepresentable {
             guard let workspace else { return }
             let key = KeyWorkspace.shared
             if window?.isKeyWindow == true {
+                workspace.catchUp()
                 if key.current !== workspace { key.current = workspace }
             } else if key.current === workspace {
                 key.current = nil

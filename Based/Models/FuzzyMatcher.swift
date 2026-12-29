@@ -48,7 +48,7 @@ nonisolated enum FuzzyMatcher {
             var attempts = 0
             for start in item.nameStart..<item.lowered.count where item.lowered[start] == query[0] {
                 if let positions = forward(query, in: item.lowered, from: start) {
-                    let candidate = FuzzyMatch(score: score(positions, query: query, in: item), positions: positions)
+                    let candidate = FuzzyMatch(score: score(positions, in: item), positions: positions)
                     if best == nil || candidate.score > best!.score { best = candidate }
                 }
                 attempts += 1
@@ -58,7 +58,7 @@ nonisolated enum FuzzyMatcher {
         // Otherwise (or as a competitor) match right-to-left over the whole path,
         // which keeps the tail of the query as close to the file name as possible.
         if let positions = backward(query, in: item.lowered) {
-            let candidate = FuzzyMatch(score: score(positions, query: query, in: item), positions: positions)
+            let candidate = FuzzyMatch(score: score(positions, in: item), positions: positions)
             if best == nil || candidate.score > best!.score { best = candidate }
         }
         return best
@@ -106,7 +106,7 @@ nonisolated enum FuzzyMatcher {
 
     // MARK: Scoring
 
-    private static func score(_ positions: [Int], query: [UInt32], in item: QuickOpenItem) -> Int {
+    private static func score(_ positions: [Int], in item: QuickOpenItem) -> Int {
         let scalars = item.scalars
         var score = 0
         var previous = -2

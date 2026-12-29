@@ -37,12 +37,15 @@ nonisolated struct GitIgnoreFile: @unchecked Sendable {
     /// folder, ending in "/". Its rules are written for paths from there.
     private let outerPath: String
     private let rules: [Rule]
+    /// The text `rules` were read from, to tell whether they changed.
+    private let contents: String
 
     var isEmpty: Bool { rules.isEmpty }
 
     init(base: String, contents: String, outerPath: String = "") {
         self.base = base
         self.outerPath = outerPath
+        self.contents = contents
         self.rules = contents
             .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
             .compactMap { Rule(line: String($0)) }
@@ -274,8 +277,14 @@ nonisolated struct GitIgnoreFile: @unchecked Sendable {
     }
 }
 
+extension GitIgnoreFile: Equatable {
+    static func == (one: GitIgnoreFile, other: GitIgnoreFile) -> Bool {
+        one.base == other.base && one.outerPath == other.outerPath && one.contents == other.contents
+    }
+}
+
 /// The ignore files that apply inside one folder, outermost first.
-nonisolated struct GitIgnoreStack: Sendable {
+nonisolated struct GitIgnoreStack: Sendable, Equatable {
     private(set) var files: [GitIgnoreFile] = []
 
     /// The rules in effect at a project's root, before its own .gitignore: the

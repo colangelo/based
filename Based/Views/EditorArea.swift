@@ -1082,7 +1082,7 @@ private struct BufferView: View {
     /// The text area's corner, short of the minimap and the scroll bars (see `EditorScrollView`).
     private var textAreaInsets: (trailing: CGFloat, bottom: CGFloat) {
         let settings = EditorSettings.shared
-        return EditorScrollView.textAreaInsets(showsMinimap: settings.showsMinimap, wrapsLines: settings.wrapsLines)
+        return EditorScrollView.textAreaInsets(wrapsLines: settings.wrapsLines)
     }
 
     @ViewBuilder

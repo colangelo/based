@@ -30,7 +30,6 @@ nonisolated struct TreeID: Sendable, Hashable {
 nonisolated struct GitStart: Sendable {
     var head: CommitID?
     var headParent: CommitID?
-    var stashTop: CommitID?
     var snapshot: GitStatus.Snapshot?
     /// The `GIT_REFLOG_ACTION` a commit or amend runs with ("based-<uuid>"), which git writes into the reflog entry
     /// of the commit it makes: nil for the other operations.
@@ -470,7 +469,7 @@ nonisolated enum GitRunner {
     static func readStart(_ root: URL) -> GitStart {
         GitStart(
             head: commit("HEAD", in: root), headParent: commit("HEAD^1", in: root),
-            stashTop: commit("refs/stash", in: root), snapshot: GitStatus.load(root: root)
+            snapshot: GitStatus.load(root: root)
         )
     }
 
@@ -510,7 +509,7 @@ nonisolated enum GitRunner {
         }
         if cancelled {
             if landed { return .succeeded(output: output) }
-            return .cancelled(left(op, start: start, after: after, headAfter: headAfter, stashes: stashes, facts: facts), lockLeft: false)
+            return .cancelled(left(op, start: start, after: after, stashes: stashes, facts: facts), lockLeft: false)
         }
         if exit == 0 { return .succeeded(output: output) }
         return .failed(output: output)
@@ -561,8 +560,7 @@ nonisolated enum GitRunner {
 
     /// What a Cancel that did not land left, from the operation and the two snapshots (D6).
     private static func left(
-        _ op: GitOperation, start: GitStart, after: GitStatus.Snapshot?, headAfter: CommitID?, stashes: [GitStash],
-        facts: GitAfterFacts
+        _ op: GitOperation, start: GitStart, after: GitStatus.Snapshot?, stashes: [GitStash], facts: GitAfterFacts
     ) -> LeftState {
         let unchanged = sameFolder(start.snapshot, after)
         switch op {

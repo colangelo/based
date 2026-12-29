@@ -121,7 +121,7 @@ final class EditorCursor: NSObject {
         layer.backgroundColor = color.cgColor
         showLetter(at: textView.selectedRange().location, in: textView, size: frame.size, scale: scale, cursor: color)
         CATransaction.commit()
-        move(to: frame, from: old, animated: animated && old != nil && old != frame, color: color)
+        move(to: frame, from: old, animated: animated && old != nil && old != frame)
         CometOverlay.place(in: textView, rect: frame, color: color, moved: jumps)
         lastFrame = frame
         layer.isHidden = false
@@ -168,7 +168,7 @@ final class EditorCursor: NSObject {
         settings.trail != .off && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
-    private func move(to frame: CGRect, from old: CGRect?, animated: Bool, color: NSColor) {
+    private func move(to frame: CGRect, from old: CGRect?, animated: Bool) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.frame = frame

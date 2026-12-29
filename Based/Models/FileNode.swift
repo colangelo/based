@@ -72,7 +72,16 @@ final class FileNode: Identifiable {
 
     func loadChildrenIfNeeded() {
         guard isDirectory, children == nil else { return }
+        folderNumber = Self.number(of: url)
         children = contents()
+    }
+
+    /// Which folder on disk `children` were read from: another one can take its name.
+    @ObservationIgnored private var folderNumber: UInt64?
+
+    private static func number(of url: URL) -> UInt64? {
+        var info = stat()
+        return stat(url.path(percentEncoded: false), &info) == 0 ? info.st_ino : nil
     }
 
     /// Re-reads every loaded folder, keeping existing nodes (and their expansion state).
@@ -84,20 +93,60 @@ final class FileNode: Identifiable {
             inheritedRules = state.rules
             dimsDotfiles = state.dimsDotfiles
         }
-        guard isDirectory, let old = children else { return }
+        guard isDirectory, children != nil else { return }
         childRules = nil
+        readEntries().forEach { $0.reload() }
+    }
+
+    /// Follows a change in the entries of the folders at `paths` (from the project folder, "" for the folder itself;
+    /// this is the project's root): only those are read again, if the tree has them loaded. All below one is too when
+    /// its ignore rules changed, as is what leads out of the tree by a link: events name the real folder.
+    func reload(folders paths: Set<String>) {
+        for path in paths.sorted() {
+            var folder: FileNode? = self
+            for name in path.split(separator: "/") { folder = folder?.children?.first { $0.name == name } }
+            folder?.reloadEntries()
+        }
+        reloadLinkedFolders()
+    }
+
+    private func reloadEntries() {
+        guard isDirectory, children != nil else { return }
+        if relativePath.isEmpty {
+            let state = Self.rootState(of: url)
+            guard state.rules == inheritedRules, state.dimsDotfiles == dimsDotfiles else { return reload() }
+        }
+        let before = childRules
+        childRules = nil
+        guard before == rulesForChildren() else { return reload() }
+        for node in readEntries() where node.children != nil && node.folderNumber != Self.number(of: node.url) {
+            node.reload()
+        }
+    }
+
+    private func reloadLinkedFolders() {
+        for node in children ?? [] where node.children != nil {
+            if node.link.isLink { node.reload() } else { node.reloadLinkedFolders() }
+        }
+    }
+
+    /// Reads this folder's own entries again, keeping the nodes that still stand for the same thing.
+    private func readEntries() -> [FileNode] {
+        let old = children ?? []
+        folderNumber = Self.number(of: url)
         let existing = Dictionary(old.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
         let fresh = contents().map { node in
             // A link that now leads elsewhere (or nowhere) is a different node.
             guard let kept = existing[node.url], kept.link == node.link, kept.isDirectory == node.isDirectory
             else { return node }
-            kept.isIgnored = node.isIgnored
+            if kept.isIgnored != node.isIgnored { kept.isIgnored = node.isIgnored }
             kept.inheritedRules = node.inheritedRules
-            kept.dimsDotfiles = node.dimsDotfiles
+            if kept.dimsDotfiles != node.dimsDotfiles { kept.dimsDotfiles = node.dimsDotfiles }
             return kept
         }
-        children = fresh
-        fresh.forEach { $0.reload() }
+        // Set only when it differs: the views of the whole tree follow it.
+        if !old.elementsEqual(fresh, by: ===) { children = fresh }
+        return fresh
     }
 
     func collapseAll() {

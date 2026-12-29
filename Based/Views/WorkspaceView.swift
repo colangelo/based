@@ -270,7 +270,7 @@ struct WorkspaceView: View {
         .background(KeyWindowTracker(workspace: workspace))
         .background(UnsavedChangesGuard(workspace: workspace, hasUnsavedChanges: workspace.hasUnsavedChanges))
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            workspace.refresh()
+            workspace.basedCameToFront()
         }
     }
 

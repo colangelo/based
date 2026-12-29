@@ -6,7 +6,6 @@ import UniformTypeIdentifiers
 struct FileIcon: View {
     let url: URL
     var isDirectory = false
-    var isExpanded = false
     /// A symbolic link gets the icon of what it leads to, with a badge in the corner.
     var link: LinkState = .none
     var width: CGFloat = 16
@@ -31,18 +30,15 @@ struct FileIcon: View {
             let named = if case .file(let target) = link { target } else { url }
             let (symbol, color) = link.isBroken
                 ? ("doc", FileIconPalette.neutral)
-                : Self.style(for: named, isDirectory: false, isExpanded: isExpanded)
+                : Self.style(for: named)
             Image(systemName: symbol)
                 .foregroundStyle(color)
                 .frame(width: width, height: width)
         }
     }
 
-    static func style(for url: URL, isDirectory: Bool, isExpanded: Bool) -> (String, Color) {
+    static func style(for url: URL) -> (String, Color) {
         typealias C = FileIconPalette
-        if isDirectory {
-            return ("folder", C.folder)
-        }
         switch url.lastPathComponent.lowercased() {
         case "license", "license.md", "license.txt": return ("checkmark.seal", C.yellow)
         case ".gitignore", ".gitattributes": return ("arrow.triangle.branch", C.red)
@@ -167,7 +163,6 @@ final class FolderIcons {
 /// Xcode-style icon colors: blue folders and orange Swift files, plus a hue per
 /// file family, each with a deeper light-mode and a brighter dark-mode shade.
 enum FileIconPalette {
-    static let folder = dynamic(light: 0x3B8EEA, dark: 0x5AA5F5)
     static let swift = dynamic(light: 0xF05138, dark: 0xF4693F)
 
     static let blue = dynamic(light: 0x2F74C0, dark: 0x5E9BEA)

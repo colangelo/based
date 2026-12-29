@@ -855,7 +855,7 @@ private struct FileNodeRow: View {
         HStack(spacing: 4) {
             disclosureChevron
             Group {
-                FileIcon(url: node.url, isDirectory: node.isDirectory, isExpanded: isOpen, link: node.link,
+                FileIcon(url: node.url, isDirectory: node.isDirectory, link: node.link,
                          width: EditorSettings.shared.sidebarIconWidth)
                     .padding(.trailing, 2)
                 if isRenaming {
