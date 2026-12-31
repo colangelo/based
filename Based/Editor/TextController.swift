@@ -154,7 +154,7 @@ final class TextController: NSObject, NSTextViewDelegate {
         textView.onFoldCommand = { [weak self] in self?.runFoldCommand($0) }
         textView.isCovered = { [weak view] point in
             guard let view else { return false }
-            return view.arrowCursorRect.contains(view.convert(point, from: nil))
+            return view.arrowCursorPlace?.frame.contains(view.convert(point, from: nil)) == true
         }
 
         let ruler = LineNumberRulerView(textView: textView, scrollView: scrollView, editorFontSize: EditorSettings.shared.fontSize)
@@ -1096,7 +1096,7 @@ struct TextViewHost: NSViewRepresentable {
     var isCurrent: () -> Bool = { true }
     /// Where something floats over the text (the status bar), in the card's own
     /// space: the pointer stays an arrow there, as over any button.
-    var arrowCursorRect = CGRect.zero
+    var arrowCursorPlace: FloatingPlace?
 
     func makeNSView(context: Context) -> HostView {
         HostView()
@@ -1105,7 +1105,7 @@ struct TextViewHost: NSViewRepresentable {
     func updateNSView(_ nsView: HostView, context: Context) {
         guard isCurrent() else { return }
         nsView.show(controller, takesFocus: takesFocus)
-        controller.view.arrowCursorRect = arrowCursorRect
+        controller.view.arrowCursorPlace = arrowCursorPlace
     }
 
     final class HostView: NSView {
@@ -1322,6 +1322,12 @@ final class EditorScrollView: NSScrollView {
     }
 }
 
+/// Where a view that floats over the text is. A plain object, not observed: the status bar moves at every step of a
+/// window resize, and only the pointer asks where it is (#177).
+final class FloatingPlace {
+    var frame = CGRect.zero
+}
+
 /// The scroll view, with the minimap inside it, left of the vertical scroll bar, when shown
 /// (`EditorScrollView.reservedTrailingWidth`). The text wraps short of the minimap.
 final class EditorContainerView: NSView {
@@ -1344,7 +1350,7 @@ final class EditorContainerView: NSView {
 
     /// Where a SwiftUI view floats over the text, from the top left of this view.
     /// The text view under it would otherwise show its I-beam there.
-    var arrowCursorRect = CGRect.zero
+    var arrowCursorPlace: FloatingPlace?
 
     init(scrollView: EditorScrollView) {
         self.scrollView = scrollView

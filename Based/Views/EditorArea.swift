@@ -84,6 +84,8 @@ private struct EditorPanes: View {
         let fraction: Double
     }
 
+    @State private var places = PanePlaces()
+
     /// The panes' own space, in which a tab dragged out of its bar is followed.
     static let space: NamedCoordinateSpace = .named("EditorPanes")
     /// How much of a tab row and of the card above it resizes the two.
@@ -94,6 +96,7 @@ private struct EditorPanes: View {
             let arrangement = workspace.layout.arrangement(
                 in: proxy.size, spacing: WorkspaceLayout.paneSpacing, minimum: WorkspaceLayout.paneMinimumSize
             )
+            let _ = places.frames = arrangement.panes
             ZStack(alignment: .topLeading) {
                 ForEach(workspace.layout.panes, id: \.self) { pane in
                     let frame = arrangement.panes[pane] ?? .zero
@@ -101,7 +104,7 @@ private struct EditorPanes: View {
                         pane: pane, workspace: workspace,
                         isTopLeading: frame.minY < 1 && frame.minX < 1,
                         isTopTrailing: frame.minY < 1 && frame.maxX > proxy.size.width - 1,
-                        paneAt: { point in arrangement.panes.first { $0.value.contains(point) }?.key }
+                        places: places
                     )
                     // The transition places the pane as well as bringing it in and out:
                     // it can only change the size of what it's given whole.
@@ -165,6 +168,18 @@ private struct EditorPanes: View {
             .onHover { workspace.setWindowHeld($0, by: holder) }
             .onDisappear { workspace.setWindowHeld(false, by: holder) }
             .offset(x: frame.minX, y: frame.minY)
+    }
+}
+
+/// Where the panes are now, for a tab dragged across them. A plain object, not observed: every step of a window
+/// resize moves the panes, and a view that was handed their places (or a closure over them) would be built again
+/// each time, its tabs, buttons and editor with it (#177).
+private final class PanePlaces {
+    var frames: [PaneLayout.PaneID: CGRect] = [:]
+
+    /// The pane at a point in the panes' space.
+    func pane(at point: CGPoint) -> PaneLayout.PaneID? {
+        frames.first { $0.value.contains(point) }?.key
     }
 }
 
@@ -236,8 +251,8 @@ private struct EditorPane: View {
     /// for company while there's no sidebar on that side.
     let isTopLeading: Bool
     let isTopTrailing: Bool
-    /// The pane at a point in the panes' space, for a tab dragged over another pane.
-    let paneAt: (CGPoint) -> PaneLayout.PaneID?
+    /// Where the panes are, for a tab dragged over another one.
+    let places: PanePlaces
 
     var body: some View {
         let buffer = workspace.buffer(in: pane)
@@ -247,7 +262,7 @@ private struct EditorPane: View {
                     Color.clear.frame(width: WorkspaceLayout.trafficLightsWidth - WorkspaceLayout.cardInset)
                     SidebarToggleButton(workspace: workspace)
                 }
-                EditorTabBar(workspace: workspace, pane: pane, paneAt: paneAt)
+                EditorTabBar(workspace: workspace, pane: pane, places: places)
                 Spacer(minLength: 0)
                 if let buffer, workspace.showsChanges(buffer, in: pane) || workspace.hasChanges(buffer) {
                     ChangesToggle(buffer: buffer, workspace: workspace, pane: pane)
@@ -432,22 +447,30 @@ private struct EmptyPaneView: View {
 private struct EditorTabBar: View {
     let workspace: WorkspaceModel
     let pane: PaneLayout.PaneID
-    /// The pane at a point in the panes' space.
-    let paneAt: (CGPoint) -> PaneLayout.PaneID?
+    let places: PanePlaces
 
-    /// Where the bar starts in the panes' space, which a drag is measured in.
-    @State private var barOrigin: CGFloat = 0
+    @State private var bar = Bar()
     /// The tab being dragged to a new place, and how far the pointer has carried it.
     @State private var drag: TabDrag<URL>?
-    /// Each tab's laid-out width, to tell which tabs a dragged one has passed.
-    @State private var tabWidths: [URL: CGFloat] = [:]
-    /// Width of the part of the row that shows, and how far the row is scrolled under it.
-    @State private var barWidth: CGFloat = 0
+    /// How far the row is scrolled under the part of it that shows.
     @State private var scrollOffset: CGFloat = 0
     /// Scrolls the row during a drag; showing the active tab still goes through the reader.
     @State private var scrollPosition = ScrollPosition(idType: Never.self)
     /// How much each end of the row is faded: fully once tabs are scrolled out past it.
     @State private var edgeFades = EdgeFades()
+
+    /// The bar as it's laid out now. A plain object, not observed: only a drag and the bar's own change of width
+    /// read it, and as state it had every tab built again at each step of a window resize (#177).
+    private final class Bar {
+        /// Where the bar starts in the panes' space, which a drag is measured in.
+        var origin: CGFloat = 0
+        /// Width of the part of the row that shows.
+        var width: CGFloat = 0
+        /// Each tab's laid-out width, to tell which tabs a dragged one has passed.
+        var tabWidths: [URL: CGFloat] = [:]
+        /// Brings the active tab back into view once a new width has settled.
+        var settling: Task<Void, Never>?
+    }
 
     private static let spacing: CGFloat = 6
     private static let inset: CGFloat = 2
@@ -485,7 +508,7 @@ private struct EditorTabBar: View {
                         )
                         // Over another pane, where dropping it would move it there.
                         .opacity(isDragged && workspace.tabDropPane != nil ? 0.4 : 1)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tabWidths[url] = $0 }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { bar.tabWidths[url] = $0 }
                         // Room on either side that the row scrolls into view with the tab,
                         // so that it comes to rest clear of the faded ends of the bar. The
                         // row's spacing and padding take the same room back out.
@@ -518,8 +541,11 @@ private struct EditorTabBar: View {
                 edgeFades = fades
             }
             .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: EditorPanes.space).minX } action: { barOrigin = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                bar.width = width
+                keepActiveTabInView(proxy)
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: EditorPanes.space).minX } action: { bar.origin = $0 }
             // A tab scrolled part of the way out fades away rather than ending in a cut.
             .mask { fadeMask }
             .background(WheelScrollsSideways())
@@ -533,23 +559,8 @@ private struct EditorTabBar: View {
                     withAnimation { proxy.scrollTo(active) }
                 }
             }
-            // The row jumps back to its start when the bar changes width, which takes the
-            // active tab out of view: resizing the window or the sidebar brings it back,
-            // in step with the resize rather than animated behind it.
-            .onChange(of: barWidth) {
-                if drag == nil, let active = workspace.activeTab(in: pane) {
-                    proxy.scrollTo(active)
-                }
-            }
-            // A sidebar that comes or goes gives the bar its new width in one go, before the
-            // row is laid out in it, so the active tab is asked for again once it is.
-            .task(id: barWidth) {
-                try? await Task.sleep(for: .milliseconds(50))
-                guard !Task.isCancelled, drag == nil, let active = workspace.activeTab(in: pane) else { return }
-                withAnimation(.snappy) { proxy.scrollTo(active) }
-            }
             .onChange(of: workspace.tabs(in: pane)) { _, tabs in
-                tabWidths = tabWidths.filter { tabs.contains($0.key) }
+                bar.tabWidths = bar.tabWidths.filter { tabs.contains($0.key) }
                 // The dragged tab can close or be renamed mid-drag, which removes its view
                 // before the gesture can end or cancel.
                 if let drag, !tabs.contains(drag.tab) { endDrag() }
@@ -557,6 +568,7 @@ private struct EditorTabBar: View {
                 if tabs.isEmpty { workspace.setWindowHeld(false, by: windowHolder) }
             }
             .onDisappear {
+                bar.settling?.cancel()
                 workspace.setWindowHeld(false, by: windowHolder)
                 if drag != nil { workspace.tabDropPane = nil }
             }
@@ -594,6 +606,22 @@ private struct EditorTabBar: View {
 
     private var windowHolder: WindowHolds.Holder { .tabs(pane) }
 
+    /// The row jumps back to its start when the bar changes width, which takes the active tab out of view:
+    /// resizing the window or the sidebar brings it back, in step with the resize rather than animated behind it.
+    /// Tabs that all fit are in view as they are.
+    private func keepActiveTabInView(_ proxy: ScrollViewProxy) {
+        bar.settling?.cancel()
+        guard !layout.showsWholeRow, drag == nil, let active = workspace.activeTab(in: pane) else { return }
+        proxy.scrollTo(active)
+        // A sidebar that comes or goes gives the bar its new width in one go, before the row is laid out in it, so
+        // the active tab is asked for again once it is.
+        bar.settling = Task {
+            try? await Task.sleep(for: .milliseconds(50))
+            guard !Task.isCancelled, drag == nil, let active = workspace.activeTab(in: pane) else { return }
+            withAnimation(.snappy) { proxy.scrollTo(active) }
+        }
+    }
+
     /// The drag is over, wherever it went.
     private func endDrag() {
         drag = nil
@@ -605,9 +633,9 @@ private struct EditorTabBar: View {
         switch event {
         case .moved(let translation, let location):
             // Along the bar, as the row's layout has it.
-            let location = location - barOrigin
+            let location = location - bar.origin
             // Held over another pane, the tab would move there.
-            let target = point.flatMap(paneAt).flatMap { $0 == pane ? nil : $0 }
+            let target = point.flatMap(places.pane(at:)).flatMap { $0 == pane ? nil : $0 }
             if workspace.tabDropPane != target { workspace.tabDropPane = target }
             if let drag, drag.tab == url {
                 self.drag = TabDrag(tab: url, translation: translation, location: location, startScrollOffset: drag.startScrollOffset)
@@ -647,8 +675,8 @@ private struct EditorTabBar: View {
     /// The row as it's laid out now, for the drag to be worked out from.
     private var layout: TabBarLayout<URL> {
         TabBarLayout(
-            tabs: workspace.tabs(in: pane), widths: tabWidths, spacing: Self.spacing, inset: Self.inset,
-            barWidth: barWidth, scrollOffset: scrollOffset
+            tabs: workspace.tabs(in: pane), widths: bar.tabWidths, spacing: Self.spacing, inset: Self.inset,
+            barWidth: bar.width, scrollOffset: scrollOffset
         )
     }
 
@@ -816,6 +844,16 @@ struct TabBarLayout<Tab: Hashable> {
     let barWidth: CGFloat
     let scrollOffset: CGFloat
 
+    /// Width of all the tabs in a row, and the room around them.
+    var rowWidth: CGFloat {
+        tabs.reduce(2 * inset - spacing) { $0 + (widths[$1] ?? 0) + spacing }
+    }
+
+    /// Whether every tab is in view, however the bar's width changes from here. Not while a tab hasn't been laid out.
+    var showsWholeRow: Bool {
+        tabs.allSatisfy { widths[$0] != nil } && rowWidth <= barWidth
+    }
+
     /// The tab at a horizontal position in the bar, if there's one.
     func tab(at x: CGFloat) -> Tab? {
         var leading = inset - scrollOffset
@@ -897,8 +935,7 @@ struct TabDrag<Tab: Hashable> {
         }
         let speed = min(max(depth, -2 * zone), 2 * zone) * rate
 
-        let rowWidth = bar.tabs.reduce(2 * bar.inset - bar.spacing) { $0 + (bar.widths[$1] ?? 0) + bar.spacing }
-        let target = min(max(bar.scrollOffset + speed * CGFloat(elapsed), 0), max(rowWidth - bar.barWidth, 0))
+        let target = min(max(bar.scrollOffset + speed * CGFloat(elapsed), 0), max(bar.rowWidth - bar.barWidth, 0))
         return target == bar.scrollOffset ? nil : target
     }
 }
@@ -1068,7 +1105,7 @@ private struct BufferView: View {
     }
 
     /// Where the status bar is over the editor, which keeps the pointer an arrow there.
-    @State private var statusBarFrame = CGRect.zero
+    @State private var statusBarPlace = FloatingPlace()
     private static let editorSpace: NamedCoordinateSpace = .named("Editor")
 
     var body: some View {
@@ -1109,7 +1146,7 @@ private struct BufferView: View {
                         }
                         TextViewHost(
                             controller: controller, takesFocus: isFocused, isCurrent: isCurrent,
-                            arrowCursorRect: isFocused ? statusBarFrame : .zero
+                            arrowCursorPlace: isFocused ? statusBarPlace : nil
                         )
                             .overlay(alignment: .topTrailing) {
                                 if controller.find.isVisible {
@@ -1122,7 +1159,7 @@ private struct BufferView: View {
                                 // Left of the minimap and the vertical scroll bar, above the horizontal one.
                                 if isFocused {
                                     StatusBar(buffer: buffer, workspace: workspace)
-                                        .onGeometryChange(for: CGRect.self) { $0.frame(in: Self.editorSpace) } action: { statusBarFrame = $0 }
+                                        .onGeometryChange(for: CGRect.self) { $0.frame(in: Self.editorSpace) } action: { statusBarPlace.frame = $0 }
                                         .padding(4)
                                         .padding(.trailing, textAreaInsets.trailing)
                                         .padding(.bottom, textAreaInsets.bottom)

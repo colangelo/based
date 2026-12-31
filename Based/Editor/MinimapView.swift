@@ -147,13 +147,17 @@ final class MinimapView: NSView {
         let lastRow = min(metrics.rowCount - 1, Int((metrics.offset + dirtyRect.maxY) / rowHeight))
         guard firstRow <= lastRow else { return }
 
-        var rects: [CGRect] = []
-        var rectsColor: NSColor?
-        func flush() {
-            guard let rectsColor, !rects.isEmpty else { return }
-            context.setFillColor(rectsColor.withAlphaComponent(rectsColor.alphaComponent * textOpacity).cgColor)
-            context.fill(rects)
-            rects.removeAll(keepingCapacity: true)
+        // The blocks of each color together, wherever they are: they never overlap, and a theme has a handful of
+        // colors, while working one out for each run of blocks took half the time of a redraw (#177).
+        var blocks: [(color: NSColor, rects: [CGRect])] = []
+        var blockIndex: [ObjectIdentifier: Int] = [:]
+        func add(_ rect: CGRect, in color: NSColor) {
+            if let index = blockIndex[ObjectIdentifier(color)] {
+                blocks[index].rects.append(rect)
+            } else {
+                blockIndex[ObjectIdentifier(color)] = blocks.count
+                blocks.append((color, [rect]))
+            }
         }
 
         var buffer = [unichar](repeating: 0, count: maxColumns)
@@ -174,14 +178,10 @@ final class MinimapView: NSView {
 
             func endSpan(at end: Int) {
                 guard spanStart >= 0 else { return }
-                if rectsColor !== spanColor {
-                    flush()
-                    rectsColor = spanColor
-                }
-                rects.append(CGRect(
+                add(CGRect(
                     x: horizontalPadding + CGFloat(spanStart) * columnWidth, y: y,
                     width: CGFloat(end - spanStart) * columnWidth, height: blockHeight
-                ))
+                ), in: spanColor)
                 spanStart = -1
             }
 
@@ -209,7 +209,10 @@ final class MinimapView: NSView {
             }
             endSpan(at: min(column, maxColumns))
         }
-        flush()
+        for (color, rects) in blocks {
+            context.setFillColor(color.withAlphaComponent(color.alphaComponent * textOpacity).cgColor)
+            context.fill(rects)
+        }
     }
 
     // MARK: Mouse

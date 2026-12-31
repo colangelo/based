@@ -185,6 +185,8 @@ enum WorkspaceLayout {
     static func windowMinWidth(withRightSidebar: Bool) -> CGFloat {
         sidebarWidthRange.lowerBound + editorMinWidth + (withRightSidebar ? rightSidebarWidthRange.lowerBound : 0)
     }
+    /// From this width on, both sidebars can be as wide as they get.
+    static let roomyWidth: CGFloat = editorMinWidth + sidebarWidthRange.upperBound + rightSidebarWidthRange.upperBound
     static let terminalHeightRange: ClosedRange<Double> = 100...1200
     /// What the terminal card leaves of the editor card at the least.
     static let minimumEditorHeight: CGFloat = 120
@@ -202,6 +204,8 @@ struct WorkspaceView: View {
     @Bindable var workspace: WorkspaceModel
     @State private var dragStartWidth: Double?
     @State private var dragStartRightWidth: Double?
+    /// The window's width, up to where the sidebars have all the room they can take: wider than that it changes
+    /// nothing here, and a resize doesn't have the window's views laid out twice at each step (#177).
     @State private var windowWidth: CGFloat = 0
 
     var body: some View {
@@ -260,7 +264,7 @@ struct WorkspaceView: View {
             minWidth: WorkspaceLayout.windowMinWidth(withRightSidebar: workspace.isRightSidebarVisible), minHeight: 400
         )
         .windowColorDecoration(workspace)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
+        .onGeometryChange(for: CGFloat.self) { min($0.size.width, WorkspaceLayout.roomyWidth) } action: { windowWidth = $0 }
         .containerBackground(for: .window) {
             WindowBackgroundView()
         }

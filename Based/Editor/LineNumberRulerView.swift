@@ -137,8 +137,8 @@ final class LineNumberRulerView: NSRulerView {
         let start = layoutManager.textLayoutFragment(for: top)?.rangeInElement.location ?? documentStart
 
         let currentLine = lineIndex(for: textView.selectedRange().location)
-        let normal: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: SyntaxTheme.lineNumber]
-        let current: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: SyntaxTheme.currentLineNumber]
+        let context = NSGraphicsContext.current?.cgContext
+        context?.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         var lastDrawn = -1
         var rows: [Row] = []
 
@@ -163,16 +163,38 @@ final class LineNumberRulerView: NSRulerView {
 
                 let baseline = origin.y + frame.minY + line.typographicBounds.minY + line.glyphOrigin.y
                 let y = convert(NSPoint(x: 0, y: baseline), from: textView).y
-                let label = NSAttributedString(string: "\(index + 1)", attributes: index == currentLine ? current : normal)
-                let x = bounds.width - trailingPadding - label.size().width
-                // Without .usesLineFragmentOrigin the origin is the baseline itself. draw(at:) places the line's top
-                // there instead, and a font whose line height exceeds ascender + descender (Iosevka: 3 pt at 20 pt)
-                // sat that much below the text.
-                label.draw(with: NSRect(x: x, y: y, width: label.size().width, height: 0), options: [], context: nil)
+                let label = label(for: index + 1)
+                (index == currentLine ? SyntaxTheme.currentLineNumber : SyntaxTheme.lineNumber).setFill()
+                // At the baseline. Placed by the line's top, a font whose line height exceeds ascender + descender
+                // (Iosevka: 3 pt at 20 pt) sat that much below the text.
+                context?.textPosition = CGPoint(x: bounds.width - trailingPadding - label.width, y: y)
+                if let context { CTLineDraw(label.line, context) }
             }
             return true
         }
         drawRibbon(beside: rows)
+    }
+
+    /// The numbers typeset so far, in `labelFont`. The gutter is drawn again at every step of a scroll or a window
+    /// resize, and typesetting each number again took more time than anything else there (#177).
+    private var labels: [Int: (line: CTLine, width: CGFloat)] = [:]
+    private var labelFont: NSFont?
+
+    private func label(for number: Int) -> (line: CTLine, width: CGFloat) {
+        // More than any screen shows, so a long scroll through a long file doesn't keep them all.
+        if labelFont !== font || labels.count > 2000 {
+            labels.removeAll(keepingCapacity: true)
+            labelFont = font
+        }
+        if let label = labels[number] { return label }
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: "\(number)", attributes: [
+            .font: font,
+            // The color is the context's: the cursor's line has another one.
+            NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
+        ]))
+        let label = (line, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)))
+        labels[number] = label
+        return label
     }
 
     // MARK: Folding ribbon

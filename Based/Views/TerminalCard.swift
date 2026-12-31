@@ -91,11 +91,8 @@ private struct TerminalTabBar: View {
 
     /// The tab being dragged to a new place, and how far the pointer has carried it.
     @State private var drag: TabDrag<TerminalSession.ID>?
-    /// Each tab's laid-out width, to tell which tabs a dragged one has passed and
-    /// which tab a middle click is on.
-    @State private var tabWidths: [TerminalSession.ID: CGFloat] = [:]
-    /// Width of the part of the row that shows, and how far the row is scrolled under it.
-    @State private var barWidth: CGFloat = 0
+    @State private var bar = Bar()
+    /// How far the row is scrolled under the part of it that shows.
     @State private var scrollOffset: CGFloat = 0
     /// Scrolls the row during a drag; showing the selected tab still goes through the reader.
     @State private var scrollPosition = ScrollPosition(idType: Never.self)
@@ -104,6 +101,14 @@ private struct TerminalTabBar: View {
 
     /// The bar's own space, which stays put while the row scrolls and the tabs move.
     static let space: NamedCoordinateSpace = .named("TerminalTabBar")
+
+    /// The bar as it's laid out now: not observed, as in the editor's tab bar (#177).
+    private final class Bar {
+        /// Width of the part of the row that shows.
+        var width: CGFloat = 0
+        /// Each tab's laid-out width, to tell which tabs a dragged one has passed and which tab a middle click is on.
+        var tabWidths: [TerminalSession.ID: CGFloat] = [:]
+    }
 
     private static let spacing: CGFloat = 2
     private static let reorderAnimation = Animation.snappy(duration: 0.2)
@@ -125,7 +130,7 @@ private struct TerminalTabBar: View {
                             close: { workspace.requestCloseTerminal(terminal) },
                             drag: { handleDrag($0, of: terminal, proxy: proxy) }
                         )
-                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tabWidths[terminal.id] = $0 }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { bar.tabWidths[terminal.id] = $0 }
                         // Room on either side that the row scrolls into view with the
                         // tab, so that it comes to rest clear of the faded ends of the
                         // bar. The row's spacing and padding take the same room back out.
@@ -154,7 +159,7 @@ private struct TerminalTabBar: View {
                 edgeFades = fades
             }
             .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { bar.width = $0 }
             .mask { fadeMask }
             .background(WheelScrollsSideways())
             .background(
@@ -174,7 +179,7 @@ private struct TerminalTabBar: View {
                 }
             }
             .onChange(of: workspace.terminals.map(\.id)) { _, ids in
-                tabWidths = tabWidths.filter { ids.contains($0.key) }
+                bar.tabWidths = bar.tabWidths.filter { ids.contains($0.key) }
                 // The dragged tab's shell can exit mid-drag, which removes its view
                 // before the gesture can end or cancel.
                 if let drag, !ids.contains(drag.tab) { self.drag = nil }
@@ -231,8 +236,8 @@ private struct TerminalTabBar: View {
     /// The row as it's laid out now, for a drag or a middle click to be worked out from.
     private var layout: TabBarLayout<TerminalSession.ID> {
         TabBarLayout(
-            tabs: workspace.terminals.map(\.id), widths: tabWidths, spacing: Self.spacing, inset: 0,
-            barWidth: barWidth, scrollOffset: scrollOffset
+            tabs: workspace.terminals.map(\.id), widths: bar.tabWidths, spacing: Self.spacing, inset: 0,
+            barWidth: bar.width, scrollOffset: scrollOffset
         )
     }
 
