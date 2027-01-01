@@ -190,7 +190,6 @@ struct FileTreeView: View {
                         switch row.kind {
                         case .node(let node):
                             FileNodeRow(node: node, depth: row.depth, workspace: workspace)
-                                .id(node.url)
                         case .draft(let folder, let isDirectory):
                             NewItemRow(folder: folder, isDirectory: isDirectory, depth: row.depth, workspace: workspace)
                                 .selectionDisabled()
@@ -320,11 +319,13 @@ struct FileTreeView: View {
                 PinnedFolders(rows: rows, tracker: pinnedFolders, workspace: workspace)
             }
             // Quick Open reveals the file it opened; wait a turn so newly
-            // expanded folders have rows to scroll to.
+            // expanded folders have rows to scroll to. Without animation: an
+            // animated scroll to a row far down ends some rows off (2,500 rows
+            // down, 22 past it), and the file isn't on show.
             .onChange(of: workspace.revealCount) {
                 guard let url = workspace.revealedURL else { return }
                 DispatchQueue.main.async {
-                    withAnimation(.snappy) { proxy.scrollTo(url, anchor: .center) }
+                    proxy.scrollTo(url, anchor: .center)
                 }
             }
             // A file revealed before the tree existed: the active tab of a new
@@ -381,12 +382,16 @@ struct FileTreeView: View {
             PinnedFolderTracker.Row(depth: depth, isOpenFolder: isOpenFolder)
         }
 
-        var id: String {
+        /// The list's selection tag and what `scrollTo` takes. Not set again with `.id` on the row, which makes a
+        /// large folder's list take half as long again to appear.
+        var id: URL {
             switch kind {
-            case .node(let node): node.url.absoluteString
-            case .draft: "based-new-item"
+            case .node(let node): node.url
+            case .draft: Self.draftID
             }
         }
+
+        private static let draftID = URL(string: "based-new-item:")!
 
         /// The file or folder the row shows.
         var url: URL? {

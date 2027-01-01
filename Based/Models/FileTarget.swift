@@ -68,7 +68,7 @@ struct FileTarget: Equatable {
     }
 
     /// Whether `url` is inside the folder `root`, where the tree can show it. The folder itself is not.
-    static func isInside(_ url: URL, root: URL) -> Bool {
+    nonisolated static func isInside(_ url: URL, root: URL) -> Bool {
         url.isFileURL && url.standardizedFileURL.pathComponents.dropLast()
             .starts(with: root.standardizedFileURL.pathComponents)
     }

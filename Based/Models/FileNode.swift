@@ -40,7 +40,7 @@ final class FileNode: Identifiable {
     convenience init(root url: URL) {
         let state = Self.rootState(of: url)
         self.init(
-            url: url, isDirectory: true, link: .none, relativePath: "", isIgnored: false,
+            url: url, name: url.lastPathComponent, isDirectory: true, link: .none, relativePath: "", isIgnored: false,
             dimsDotfiles: state.dimsDotfiles, inheritedRules: state.rules
         )
     }
@@ -57,11 +57,11 @@ final class FileNode: Identifiable {
     }
 
     private init(
-        url: URL, isDirectory: Bool, link: LinkState, relativePath: String, isIgnored: Bool,
+        url: URL, name: String, isDirectory: Bool, link: LinkState, relativePath: String, isIgnored: Bool,
         dimsDotfiles: Bool, inheritedRules: GitIgnoreStack
     ) {
         self.url = url
-        self.name = url.lastPathComponent
+        self.name = name
         self.isDirectory = isDirectory
         self.link = link
         self.relativePath = relativePath
@@ -73,7 +73,7 @@ final class FileNode: Identifiable {
     func loadChildrenIfNeeded() {
         guard isDirectory, children == nil else { return }
         folderNumber = Self.number(of: url)
-        children = contents()
+        children = contents(keeping: [])
     }
 
     /// Which folder on disk `children` were read from: another one can take its name.
@@ -134,16 +134,7 @@ final class FileNode: Identifiable {
     private func readEntries() -> [FileNode] {
         let old = children ?? []
         folderNumber = Self.number(of: url)
-        let existing = Dictionary(old.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
-        let fresh = contents().map { node in
-            // A link that now leads elsewhere (or nowhere) is a different node.
-            guard let kept = existing[node.url], kept.link == node.link, kept.isDirectory == node.isDirectory
-            else { return node }
-            if kept.isIgnored != node.isIgnored { kept.isIgnored = node.isIgnored }
-            kept.inheritedRules = node.inheritedRules
-            if kept.dimsDotfiles != node.dimsDotfiles { kept.dimsDotfiles = node.dimsDotfiles }
-            return kept
-        }
+        let fresh = contents(keeping: old)
         // Set only when it differs: the views of the whole tree follow it.
         if !old.elementsEqual(fresh, by: ===) { children = fresh }
         return fresh
@@ -165,37 +156,105 @@ final class FileNode: Identifiable {
         return rules
     }
 
-    private func contents() -> [FileNode] {
-        // By path, not by URL: the URL form refuses a link to a folder ("Not a directory"),
-        // and the children belong under the link's own path either way.
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: url.path(percentEncoded: false))) ?? []
-        let urls = names.map { url.appending(path: $0, directoryHint: .notDirectory) }
+    /// The folder's entries in the tree's order. One that `old` already has a node for keeps it, and its place:
+    /// only what is new is made and sorted, as a reload of a large folder happens at every change in it.
+    private func contents(keeping old: [FileNode]) -> [FileNode] {
+        // By path, not by URL: a link to a folder is read through the link, and the children belong under the
+        // link's own path either way.
+        let folder = url.absoluteURL
         let rules = rulesForChildren()
+        let existing = Dictionary(old.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        var kept: Set<ObjectIdentifier> = []
+        var folders: [FileNode] = []
+        var files: [FileNode] = []
+        for entry in Self.entries(atPath: folder.path(percentEncoded: false)) where !Self.hiddenNames.contains(entry.name) {
+            // The listing already says what an entry is: only a link (or an entry of a file system that doesn't
+            // say) is looked at again.
+            var link = LinkState.none
+            var isDir = entry.type == DT_DIR
+            if entry.type == DT_LNK || entry.type == DT_UNKNOWN {
+                (link, isDir) = LinkState.read(folder.appending(path: entry.name, directoryHint: .notDirectory))
+            }
+            // A URL spells a name decomposed, as `lastPathComponent` gives it back; ASCII has one spelling.
+            let name = entry.name.utf8.allSatisfy { $0 < 0x80 }
+                ? entry.name
+                : folder.appending(path: entry.name, directoryHint: .notDirectory).lastPathComponent
+            let path = relativePath.isEmpty ? name : relativePath + "/" + name
+            // git sees a link as a file, so a `dir/` rule doesn't match it.
+            let ignored = isIgnored || rules.isIgnored(path, isDirectory: isDir && !link.isLink)
+            // A link that now leads elsewhere (or nowhere) is a different node.
+            if let node = existing[name], node.link == link, node.isDirectory == isDir {
+                if node.isIgnored != ignored { node.isIgnored = ignored }
+                node.inheritedRules = rules
+                if node.dimsDotfiles != dimsDotfiles { node.dimsDotfiles = dimsDotfiles }
+                kept.insert(ObjectIdentifier(node))
+                continue
+            }
+            let node = FileNode(
+                url: folder.appending(path: entry.name, directoryHint: isDir ? .isDirectory : .notDirectory),
+                name: name,
+                isDirectory: isDir,
+                link: link,
+                relativePath: path,
+                isIgnored: ignored,
+                dimsDotfiles: dimsDotfiles,
+                inheritedRules: rules
+            )
+            if isDir { folders.append(node) } else { files.append(node) }
+        }
+        return Self.merged(
+            old.filter { kept.contains(ObjectIdentifier($0)) },
+            Self.sortedByName(folders) + Self.sortedByName(files)
+        )
+    }
 
-        return urls
-            .filter { !Self.hiddenNames.contains($0.lastPathComponent) }
-            .map { childURL in
-                let (link, isDir) = LinkState.read(childURL)
-                let normalized = URL(
-                    filePath: childURL.path(percentEncoded: false),
-                    directoryHint: isDir ? .isDirectory : .notDirectory
-                )
-                let name = childURL.lastPathComponent
-                let path = relativePath.isEmpty ? name : relativePath + "/" + name
-                return FileNode(
-                    url: normalized,
-                    isDirectory: isDir,
-                    link: link,
-                    relativePath: path,
-                    // git sees a link as a file, so a `dir/` rule doesn't match it.
-                    isIgnored: isIgnored || rules.isIgnored(path, isDirectory: isDir && !link.isLink),
-                    dimsDotfiles: dimsDotfiles,
-                    inheritedRules: rules
-                )
+    /// Two lists in the tree's order (folders first, then by name) as one, comparing only where the new ones go.
+    private static func merged(_ old: [FileNode], _ new: [FileNode]) -> [FileNode] {
+        if old.isEmpty { return new }
+        var result: [FileNode] = []
+        result.reserveCapacity(old.count + new.count)
+        var taken = 0
+        for node in new {
+            var low = taken
+            var high = old.count
+            while low < high {
+                let middle = (low + high) / 2
+                let other = old[middle]
+                let isBefore = other.isDirectory == node.isDirectory
+                    ? other.name.localizedStandardCompare(node.name) == .orderedAscending
+                    : other.isDirectory
+                if isBefore { low = middle + 1 } else { high = middle }
             }
-            .sorted { lhs, rhs in
-                if lhs.isDirectory != rhs.isDirectory { return lhs.isDirectory }
-                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
-            }
+            result += old[taken..<low]
+            result.append(node)
+            taken = low
+        }
+        result += old[taken...]
+        return result
+    }
+
+    /// The names in the folder at `path` and what `readdir` says each one is; none when it can't be read.
+    private static func entries(atPath path: String) -> [(name: String, type: Int32)] {
+        guard let stream = opendir(path) else { return [] }
+        defer { closedir(stream) }
+        var entries: [(name: String, type: Int32)] = []
+        while let entry = readdir(stream) {
+            let length = Int(entry.pointee.d_namlen)
+            let name = withUnsafeBytes(of: entry.pointee.d_name) { String(decoding: $0.prefix(length), as: UTF8.self) }
+            // Without the regular `._` files, as Foundation lists a folder: macOS keeps other file systems' metadata in them.
+            if name == "." || name == ".." || (entry.pointee.d_type == DT_REG && name.hasPrefix("._")) { continue }
+            entries.append((name, Int32(entry.pointee.d_type)))
+        }
+        return entries
+    }
+
+    /// `nodes` in Finder's order of names. Sorted as Foundation strings by their own method: a Swift closure
+    /// bridges both names at every comparison, which takes twice as long.
+    private static func sortedByName(_ nodes: [FileNode]) -> [FileNode] {
+        let names = nodes.map { $0.name as NSString }
+        // By object: two spellings of one name are equal as Swift strings.
+        let byName = Dictionary(zip(names.map(ObjectIdentifier.init), nodes), uniquingKeysWith: { first, _ in first })
+        return (names as NSArray).sortedArray(using: #selector(NSString.localizedStandardCompare(_:)))
+            .compactMap { byName[ObjectIdentifier($0 as AnyObject)] }
     }
 }

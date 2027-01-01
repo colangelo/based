@@ -106,6 +106,49 @@ nonisolated enum LineText {
         return !body.dropFirst(open.count).dropLast(close.count).contains(close)
     }
 
+    /// One replacement of an edit: `range` of the text before it, and the length of what was put there. An edit
+    /// is a list of them in the text's order, none over another.
+    struct Replacement: Equatable {
+        let range: NSRange
+        let length: Int
+    }
+
+    /// `selection` after `edit`, beside the same text: each end moves by what was put in or taken out before it.
+    /// One inside a replaced range keeps its offset into the new text, as far as that goes.
+    static func moved(_ selection: NSRange, through edit: [Replacement]) -> NSRange {
+        func moved(_ position: Int) -> Int {
+            var shift = 0
+            for replacement in edit {
+                let range = replacement.range
+                if position <= range.location { break }
+                if position < NSMaxRange(range) {
+                    return range.location + shift + min(position - range.location, replacement.length)
+                }
+                shift += replacement.length - range.length
+            }
+            return position + shift
+        }
+        let start = moved(selection.location)
+        return NSRange(location: start, length: max(moved(NSMaxRange(selection)) - start, 0))
+    }
+
+    /// The edit that puts the text back as it was before `edit`.
+    static func inverted(_ edit: [Replacement]) -> [Replacement] {
+        var shift = 0
+        return edit.map { replacement in
+            let range = NSRange(location: replacement.range.location + shift, length: replacement.length)
+            shift += replacement.length - replacement.range.length
+            return Replacement(range: range, length: replacement.range.length)
+        }
+    }
+
+    /// Whether `edit` can be what changed the text inside `range` (of the text before) and made it `delta` longer.
+    static func make(_ edit: [Replacement], changing range: NSRange, by delta: Int) -> Bool {
+        guard let first = edit.first, let last = edit.last else { return false }
+        return first.range.location >= range.location && NSMaxRange(last.range) <= NSMaxRange(range)
+            && edit.reduce(0) { $0 + $1.length - $1.range.length } == delta
+    }
+
     /// Splits off the line's own terminator, any of the ones `lineRange` ends a line at: `\r\n`, `\n`, `\r`,
     /// U+0085, U+2028 and U+2029.
     static func splitLineBreak(_ line: String) -> (body: String, lineBreak: String) {

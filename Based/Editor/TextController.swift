@@ -33,6 +33,9 @@ final class TextController: NSObject, NSTextViewDelegate {
         var highlighter: SyntaxHighlighter?
         /// What's folded, in all the editors: they lay out the same content.
         var folding: CodeFolding!
+        /// The replacements of the edit being made, when it has more than one: the text storage tells the other
+        /// editors only of one span from the first to the last.
+        var replacements: [LineText.Replacement] = []
         let editors = NSHashTable<TextController>.weakObjects()
     }
 
@@ -903,6 +906,7 @@ final class TextController: NSObject, NSTextViewDelegate {
 
     func textDidChange(_ notification: Notification) {
         isMakingEdit = false
+        shared.replacements = []
         shared.folding.layOut()
         if let highlighter = shared.highlighter {
             highlighter.textDidChange()
@@ -934,10 +938,25 @@ final class TextController: NSObject, NSTextViewDelegate {
 
     func textView(_ textView: NSTextView, shouldChangeTextInRanges affectedRanges: [NSValue], replacementStrings: [String]?) -> Bool {
         isMakingEdit = true
+        var replacements: [LineText.Replacement] = []
+        if affectedRanges.count > 1, let replacementStrings, replacementStrings.count == affectedRanges.count {
+            replacements = zip(affectedRanges, replacementStrings)
+                .map { LineText.Replacement(range: $0.rangeValue, length: ($1 as NSString).length) }
+                .sorted { $0.range.location < $1.range.location }
+        }
+        shared.replacements = replacements
         // An edit is over within the event that makes it, whether or not it got as
         // far as `textDidChange`.
-        DispatchQueue.main.async { [weak self] in self?.isMakingEdit = false }
+        DispatchQueue.main.async { [weak self] in
+            self?.isMakingEdit = false
+            self?.shared.replacements = []
+        }
         return true
+    }
+
+    /// Says what the text change about to happen replaces. Undo and redo don't ask `shouldChangeText`.
+    func announce(_ replacements: [LineText.Replacement]) {
+        shared.replacements = replacements
     }
 
     /// The text changed under this editor: another pane's editor made the edit. The
@@ -950,18 +969,13 @@ final class TextController: NSObject, NSTextViewDelegate {
         textView.removeExtraCarets()
         let edited = storage.editedRange
         let before = NSRange(location: edited.location, length: edited.length - storage.changeInLength)
-        func moved(_ position: Int) -> Int {
-            if position <= before.location { return position }
-            if position >= NSMaxRange(before) { return position + storage.changeInLength }
-            // Inside what was replaced: the same offset into the new text, not its end. A line command replaces
-            // whole lines and a Replace All one span from the first match to the last, so the end could be far off.
-            return edited.location + min(position - before.location, edited.length)
+        // Each replacement by itself when they are known; else the span, as one.
+        var replacements = shared.replacements
+        if !LineText.make(replacements, changing: before, by: storage.changeInLength) {
+            replacements = [LineText.Replacement(range: before, length: edited.length)]
         }
-        let selection = movedSelection ?? textView.selectedRange()
-        let start = moved(selection.location)
-        let end = moved(NSMaxRange(selection))
         let isFirstEdit = movedSelection == nil
-        movedSelection = NSRange(location: start, length: max(end - start, 0))
+        movedSelection = LineText.moved(movedSelection ?? textView.selectedRange(), through: replacements)
         guard isFirstEdit else { return }
         // After the edit, which the text view isn't ready to be asked about yet.
         DispatchQueue.main.async { [weak self] in

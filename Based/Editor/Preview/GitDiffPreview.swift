@@ -390,11 +390,10 @@ final class GitDiffPreview: NSObject, WKNavigationDelegate {
     private func load(_ body: String) {
         let css = Self.css
         shownCSS = css
-        // The policy: nothing in the page loads anything, the style sheet apart.
         ownPage.started(webView.loadHTMLString("""
         <!doctype html>
-        <html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; \
-        style-src 'unsafe-inline'"><style>\(css)</style></head><body>\(body)</body></html>
+        <html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="\(OwnPageNavigation.policy)">\
+        <style>\(css)</style></head><body>\(body)</body></html>
         """, baseURL: nil))
     }
 

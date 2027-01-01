@@ -145,6 +145,7 @@ private struct EditorPanes: View {
         return Color.clear
             .contentShape(.rect)
             .frame(width: frame.width, height: frame.height)
+            .titleBarControl()
             .pointerStyle(.frameResize(position: isSideBySide ? .trailing : .top))
             .onTapGesture(count: 2) {
                 withAnimation(WorkspaceLayout.paneAnimation) { workspace.setSplitFraction(0.5, of: divider.id) }
@@ -1025,6 +1026,7 @@ private struct EditorTab: View {
         // Only the active tab sits on glass.
         .glassSurface(isActive, in: .rect(cornerRadius: 8, style: .continuous))
         .contentShape(.rect(cornerRadius: 8, style: .continuous))
+        .titleBarControl()
         .onTapGesture(perform: select)
         // Measured among the panes, which stay put as the tab moves with the drag and
         // which it can be dragged across. The tab bar keeps the drag from moving the

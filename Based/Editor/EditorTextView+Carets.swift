@@ -341,22 +341,22 @@ extension EditorTextView {
             if let last = edits.last, change.range.location < NSMaxRange(last.range) { continue }
             edits.append((change.range, change.insert, index))
         }
-        guard !edits.isEmpty,
-              shouldChangeText(inRanges: edits.map { NSValue(range: $0.range) }, replacementStrings: edits.map(\.insert))
-        else { return }
+        guard !edits.isEmpty else { return }
+        let isAllowed = changeText(in: edits.map(\.range), with: edits.map(\.insert)) {
+            // Run last when undoing, so the carets come back after the text does.
+            registerCaretUndo(setting: before, thenRegistering: nil)
+            breakUndoCoalescing()
 
-        // Run last when undoing, so the carets come back after the text does.
-        registerCaretUndo(setting: before, thenRegistering: nil)
-        breakUndoCoalescing()
-
-        caretState.isUpdating = true
-        textStorage?.beginEditing()
-        for change in edits.reversed() {
-            replaceCharacters(in: change.range, with: change.insert)
+            caretState.isUpdating = true
+            textStorage?.beginEditing()
+            for change in edits.reversed() {
+                replaceCharacters(in: change.range, with: change.insert)
+            }
+            textStorage?.endEditing()
+            didChangeText()
+            caretState.isUpdating = false
         }
-        textStorage?.endEditing()
-        didChangeText()
-        caretState.isUpdating = false
+        guard isAllowed else { return }
 
         // Where each caret went: after its own change, moved by the changes before it.
         var shiftBefore: [Int] = []

@@ -4,6 +4,10 @@ import WebKit
 /// as by `<meta http-equiv="refresh">`. The page is let through for as long as it is starting, not once: when two loads
 /// follow closely, either's check may come first, or only the second's (as `DocumentPreview.loadsInPlace`).
 final class OwnPageNavigation {
+    /// The policy of a page Based writes: nothing in it loads anything, the style sheet apart, moves its addresses or
+    /// sends a form (neither of the last two falls back on `default-src`, #171).
+    static let policy = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+
     private var starting: WKNavigation?
 
     /// `navigation` is what the web view gave for the page just asked for.

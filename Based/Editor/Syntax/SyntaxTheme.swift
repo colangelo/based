@@ -83,15 +83,20 @@ nonisolated enum SyntaxTheme: String, CaseIterable, Identifiable, Sendable {
 
     var surface: Surface? {
         switch self {
-        case .palenight:
-            // Vira Palenight High Contrast: a deeper navy than Material's 292D3E; the side bar darker still.
-            // Light: Material Lighter.
-            Surface(editor: Self.dynamic(light: 0xFAFAFA, dark: 0x232635),
-                    window: Self.dynamic(light: 0xEEEEEE, dark: 0x1C1F2B),
-                    text: Self.dynamic(light: 0x37474F, dark: 0xBFC7D5))
+        case .palenight: Self.palenightSurface
         default: nil
         }
     }
+
+    // Made once: a dynamic color equals only itself, so with new ones at each call every pass of the highlighter
+    // colored all the plain text again, which costs the text its layout and moved the view off the caret (#119).
+    // Vira Palenight High Contrast: a deeper navy than Material's 292D3E; the side bar darker still.
+    // Light: Material Lighter.
+    private static let palenightSurface = Surface(
+        editor: dynamic(light: 0xFAFAFA, dark: 0x232635),
+        window: dynamic(light: 0xEEEEEE, dark: 0x1C1F2B),
+        text: dynamic(light: 0x37474F, dark: 0xBFC7D5)
+    )
 
     /// Text that no token colors: the theme's own, or the system label color.
     var plainColor: NSColor { surface?.text ?? Self.plain }

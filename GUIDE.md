@@ -45,6 +45,9 @@ Everything Based does, its keyboard shortcuts and its command line. The short ve
   a middle click. With more tabs than fit, a mouse wheel scrolls the tab bar.
   Right-click a tab to reveal its file in the explorer or in Finder, to copy its path, or to
   reload it from disk (File › Reload from Disk, ⌥⌘R).
+- **Title bar.** A double click on an empty part of the row with the tabs does what "Double-click a
+  window's title bar to" says in System Settings: zoom, minimize or nothing ("Fill" zooms). The
+  keyboard has Window › Zoom.
 - **Split panes.** Split the editor to the right or downwards, as often as you like, to
   see files side by side, or two places in one file: a new pane opens on the file you're
   in, and an edit in one pane shows in the other. ⌥-click a file in the explorer to
@@ -149,7 +152,8 @@ Everything Based does, its keyboard shortcuts and its command line. The short ve
   full-screen programs, true color and the mouse work as they do there. It follows
   the editor's font, and light and dark mode. ⌘-click a web address to open it, or
   a file's path to open the file in a tab, at the line a compiler or a search
-  printed after it. Closing a terminal, its window or Based asks first while a
+  printed after it. A file outside the project, also one a link in the project leads
+  to, opens with the limits of a file from outside (see the reader, below). Closing a terminal, its window or Based asks first while a
   program is running in it.
 - **Picks up where you left off.** Projects reopen their tabs, and recent projects
   are on the welcome window. Unsaved edits and untitled tabs of a project come back

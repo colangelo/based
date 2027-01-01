@@ -689,20 +689,32 @@ extension TerminalView: NSUserInterfaceValidations {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = NSMenu()
-        if let link = link(at: convert(event.locationInWindow, from: nil)) {
-            let open = menu.addItem(withTitle: link.url.isFileURL ? "Open File" : "Open Link", action: #selector(openLink(_:)), keyEquivalent: "")
-            let copy = menu.addItem(withTitle: link.url.isFileURL ? "Copy Path" : "Copy Link", action: #selector(copyLink(_:)), keyEquivalent: "")
-            open.representedObject = link
-            copy.representedObject = link
-            menu.addItem(.separator())
-        }
         menu.addItem(withTitle: "Copy", action: #selector(copy(_:)), keyEquivalent: "")
         menu.addItem(withTitle: "Paste", action: #selector(paste(_:)), keyEquivalent: "")
         menu.addItem(withTitle: "Select All", action: #selector(selectAll(_:)), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Clear", action: #selector(clearTerminal(_:)), keyEquivalent: "")
         menu.items.forEach { $0.target = self }
+        // A disk slow to say whether the path is a file doesn't hold the menu up: the link's items join it
+        // when it answers (#103).
+        let link = link(at: convert(event.locationInWindow, from: nil)) { [weak self, weak menu] link in
+            if let self, let menu, self.session?.terminal != nil { self.addItems(for: link, to: menu) }
+        }
+        if let link { addItems(for: link, to: menu) }
         return menu
+    }
+
+    /// Open and Copy for the link under the pointer, at the top of the menu.
+    private func addItems(for link: TerminalLink, to menu: NSMenu) {
+        let open = NSMenuItem(title: link.url.isFileURL ? "Open File" : "Open Link", action: #selector(openLink(_:)), keyEquivalent: "")
+        let copy = NSMenuItem(title: link.url.isFileURL ? "Copy Path" : "Copy Link", action: #selector(copyLink(_:)), keyEquivalent: "")
+        for (index, item) in [open, copy, .separator()].enumerated() {
+            if !item.isSeparatorItem {
+                item.representedObject = link
+                item.target = self
+            }
+            menu.insertItem(item, at: index)
+        }
     }
 
     /// Text from a pasteboard: copied files and folders paste as their paths.

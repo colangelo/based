@@ -140,16 +140,17 @@ final class FindModel {
             replacements.append(usesRegex ? regex.replacementString(for: match, in: text, offset: 0, template: replacement) : replacement)
         }
         guard !ranges.isEmpty else { NSSound.beep(); return }
-        guard textView.shouldChangeText(inRanges: ranges.map { NSValue(range: $0) }, replacementStrings: replacements) else { return }
-        // As a line command does: undo puts the selection back rather than selecting every replaced text.
-        textView.makeEdit(actionName: "Replace All") {
-            storage.beginEditing()
-            for (range, replacement) in zip(ranges, replacements).reversed() {
-                storage.replaceCharacters(in: range, with: replacement)
+        textView.changeText(in: ranges, with: replacements) {
+            // As a line command does: undo puts the selection back rather than selecting every replaced text.
+            textView.makeEdit(actionName: "Replace All") {
+                storage.beginEditing()
+                for (range, replacement) in zip(ranges, replacements).reversed() {
+                    storage.replaceCharacters(in: range, with: replacement)
+                }
+                storage.endEditing()
+                textView.didChangeText()
+                search(from: searchOrigin)
             }
-            storage.endEditing()
-            textView.didChangeText()
-            search(from: searchOrigin)
         }
     }
 

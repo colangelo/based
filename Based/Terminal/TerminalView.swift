@@ -102,6 +102,8 @@ final class TerminalView: NSView {
     /// Counts the looks for `hoveredLink`, so that a look on disk that ends after the
     /// pointer or the text moved on is not taken for the link that is there now.
     var linkLookups = 0
+    /// Counts the file links followed, so that only the last one asked for opens.
+    var linkOpens = 0
 
     // Buffers reused from one frame to the next.
     private var drawCells: [DrawCell] = []

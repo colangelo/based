@@ -393,17 +393,37 @@ extension EditorTextView {
         let start = moved(selection.location)
         let end = moved(NSMaxRange(selection))
 
-        guard shouldChangeText(inRanges: ranges.map { NSValue(range: $0) },
-                               replacementStrings: ranges.map { _ in replacement }) else { return }
-        makeEdit(actionName: actionName) {
-            textStorage?.beginEditing()
-            for range in ranges.reversed() {
-                replaceCharacters(in: range, with: replacement)
+        changeText(in: ranges, with: ranges.map { _ in replacement }) {
+            makeEdit(actionName: actionName) {
+                textStorage?.beginEditing()
+                for range in ranges.reversed() {
+                    replaceCharacters(in: range, with: replacement)
+                }
+                textStorage?.endEditing()
+                didChangeText()
+                setSelectedRange(NSRange(location: start, length: max(0, end - start)))
             }
-            textStorage?.endEditing()
-            didChangeText()
-            setSelectedRange(NSRange(location: start, length: max(0, end - start)))
         }
+    }
+
+    /// `shouldChangeText` for several ranges at once, in the text's order, then `edit`, which makes the change, if
+    /// it is allowed (returns whether it was). The other editors on the text are told each range, so their carets
+    /// stay beside the same text, through undo and redo too.
+    @discardableResult
+    func changeText(in ranges: [NSRange], with strings: [String], _ edit: () -> Void) -> Bool {
+        let replacements = ranges.count > 1
+            ? zip(ranges, strings).map { LineText.Replacement(range: $0, length: ($1 as NSString).length) }
+            : []
+        breakUndoCoalescing()
+        // Steps are undone last to first, and redone so too. Redo's is registered before `shouldChangeText`, where
+        // the text view registers its own, and undo's after the change: each runs ahead of the text changing.
+        if !replacements.isEmpty { registerReplacementUndo(setting: nil, thenRegistering: replacements) }
+        guard shouldChangeText(inRanges: ranges.map { NSValue(range: $0) }, replacementStrings: strings) else { return false }
+        edit()
+        if !replacements.isEmpty {
+            registerReplacementUndo(setting: LineText.inverted(replacements), thenRegistering: nil)
+        }
+        return true
     }
 
     /// Runs `edit`, a change `shouldChangeText` has allowed, as its own undo step that keeps the selection: undo
@@ -431,6 +451,14 @@ extension EditorTextView {
                 let location = min(setting.location, length)
                 view.setSelectedRange(NSRange(location: location, length: min(setting.length, length - location)))
             }
+        }
+    }
+
+    /// As `registerSelectionUndo`, for what the text change of an undo or redo step replaces.
+    private func registerReplacementUndo(setting: [LineText.Replacement]?, thenRegistering next: [LineText.Replacement]?) {
+        undoManager?.registerUndo(withTarget: self) { view in
+            view.registerReplacementUndo(setting: next, thenRegistering: setting)
+            if let setting { (view.delegate as? TextController)?.announce(setting) }
         }
     }
 

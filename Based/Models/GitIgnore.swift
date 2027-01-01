@@ -22,6 +22,7 @@ nonisolated enum RegularFile {
 /// The rules from one ignore file (a `.gitignore`, or `.git/info/exclude`), following
 /// the pattern format in `man gitignore`:
 ///
+/// - a leading UTF-8 byte order mark is skipped, as git does
 /// - blank lines and `#` comments are skipped; `\#` and `\!` escape a leading `#` / `!`
 /// - `!` re-includes what an earlier rule excluded
 /// - a trailing `/` matches directories only
@@ -46,7 +47,8 @@ nonisolated struct GitIgnoreFile: @unchecked Sendable {
         self.base = base
         self.outerPath = outerPath
         self.contents = contents
-        self.rules = contents
+        // Git skips a leading byte order mark, which some editors write; left in, it would be part of the first pattern.
+        self.rules = (contents.hasPrefix("\u{FEFF}") ? contents.dropFirst() : Substring(contents))
             .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
             .compactMap { Rule(line: String($0)) }
     }
@@ -62,7 +64,8 @@ nonisolated struct GitIgnoreFile: @unchecked Sendable {
     /// `true` / `false` when a rule decides `path` (relative to `base`), `nil` if none matches.
     func decision(for path: String, isDirectory: Bool) -> Bool? {
         let lowered = (outerPath + path).lowercased()
-        let name = lowered.split(separator: "/").last.map(String.init) ?? lowered
+        // Not `split`, which makes an array: this runs for every entry of a folder.
+        let name = lowered.lastIndex(of: "/").map { String(lowered[lowered.index(after: $0)...]) } ?? lowered
         var result: Bool?
         for rule in rules where rule.matches(path: lowered, name: name, isDirectory: isDirectory) {
             result = !rule.isNegated

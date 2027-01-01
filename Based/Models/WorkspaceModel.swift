@@ -624,10 +624,17 @@ final class WorkspaceModel {
             if let terminal { self?.closeTerminal(terminal) }
         }
         // Links to files open here, like Quick Open's results.
-        terminal.onOpenFile = { [weak self] url, line in
-            self?.open(url, preferSource: line != nil)
-            self?.reveal(url)
-            if let line { self?.goToLine(line) }
+        terminal.windowFiles = { [weak self] in
+            guard let self else { return nil }
+            return (rootURL, openTabs)
+        }
+        terminal.onOpenFile = { [weak self] file, line in
+            guard let self else { return }
+            // A tab opened on it while the disk was asked keeps its limits too.
+            open(file.url, preferSource: line != nil, named: file.name,
+                 isRestricted: file.isRestricted && buffers[file.url] == nil)
+            reveal(file.url)
+            if let line { goToLine(line) }
         }
     }
 
@@ -2751,7 +2758,9 @@ final class WorkspaceModel {
             for pane in panes(holding: destination) { removeTab(destination, from: pane) }
         }
         buffers[source] = nil
-        buffers[destination] = makeBuffer(for: destination, isRestricted: buffer.isRestricted)
+        let saved = makeBuffer(for: destination, isRestricted: buffer.isRestricted)
+        keepPosition(of: buffer, in: saved)
+        buffers[destination] = saved
         // The tab is on the new file now: a `based --wait` on it ends when that tab closes (#136).
         CLIBridge.shared.tabMoved(source, to: destination)
         let holders = panes(holding: source)
@@ -2768,6 +2777,12 @@ final class WorkspaceModel {
         reveal(destination)
         if isScratch { promoteAfterSave(destination) }
         return true
+    }
+
+    /// The cursor and the lines on show stay where they were when a new buffer takes a tab's place, as Save As does.
+    private func keepPosition(of old: EditorBuffer, in new: EditorBuffer) {
+        guard let controller = old.textController else { return }
+        new.textController?.restorePosition(cursor: controller.cursorLocation, topLine: controller.savedTopLine)
     }
 
     /// The first save in a scratch window: once the save that did it has finished with this model (it may be
@@ -2815,17 +2830,21 @@ final class WorkspaceModel {
     /// hot exit puts them back at launch, so a file that changed or went meanwhile is said to have.
     private func adopted(_ old: EditorBuffer, at url: URL) -> EditorBuffer {
         guard old.needsSaving, let text = old.textController?.textView.string else {
-            return makeBuffer(for: url, named: old.name, isRestricted: old.isRestricted)
+            let buffer = makeBuffer(for: url, named: old.name, isRestricted: old.isRestricted)
+            keepPosition(of: old, in: buffer)
+            return buffer
         }
         let disk = try? Data(contentsOf: url)
         guard let disk else {
             let buffer = wire(EditorBuffer(recovering: url, text: text, encoding: old.encoding, hasByteOrderMark: old.hasByteOrderMark))
             if old.isRestricted { buffer.restrictForOutsideOpen() }
+            keepPosition(of: old, in: buffer)
             return buffer
         }
         let buffer = makeBuffer(for: url, named: old.name, isRestricted: old.isRestricted)
         buffer.restoreEdits(text, encoding: old.encoding, hasByteOrderMark: old.hasByteOrderMark, basedOn: old.baseDigest,
                             changedOnDisk: old.baseDigest.map(HotExit.hex) != HotExit.digest(of: disk))
+        keepPosition(of: old, in: buffer)
         return buffer
     }
 

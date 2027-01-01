@@ -46,7 +46,8 @@ struct TerminalLink: Equatable {
             // Programs name the machine in file links, for terminals that show
             // another one's output.
             guard isThisMac(url.host ?? ""), !url.path.isEmpty else { return nil }
-            return URL(fileURLWithPath: url.path)
+            // Without asking the disk whether it is a folder, as this runs on the main thread (#103).
+            return URL(filePath: url.path, directoryHint: .inferFromPath)
         default:
             return nil
         }
@@ -74,6 +75,8 @@ struct TerminalLink: Equatable {
 extension TerminalView {
     /// How far a link is followed to either side of the pointer, in cells.
     private static let linkReach = 4096
+    /// Seconds the menu and a click wait for the disk to say whether a path names a file.
+    private static let linkWait = 0.1
 
     private typealias Position = (column: Int, row: Int)
 
@@ -96,19 +99,24 @@ extension TerminalView {
         case paths([PathCandidate], directories: [URL])
     }
 
-    /// The link at a point in the view, if there's one.
-    func link(at point: CGPoint) -> TerminalLink? {
+    /// The link at a point in the view, if there's one. A path's file is looked for off the main thread and waited
+    /// for only a moment (#103); found after that, the link goes to `late`.
+    func link(at point: CGPoint, late: @escaping @MainActor (TerminalLink) -> Void = { _ in }) -> TerminalLink? {
         switch lookUpLink(at: point) {
         case .link(let link):
             return link
         case .paths(let candidates, let directories):
-            return Self.firstFile(among: candidates.map(\.path), in: directories).map { candidates[$0.index].link(to: $0.url) }
+            let paths = candidates.map(\.path)
+            let found = TerminalFile.answer(within: Self.linkWait, from: { Self.firstFile(among: paths, in: directories) }) {
+                if let found = $0 { late(candidates[found.index].link(to: found.url)) }
+            }
+            return found?.map { candidates[$0.index].link(to: $0.url) }
         }
     }
 
     /// The link a ⌘ click at `point` follows: what the hover found in that cell, so
-    /// the click does not ask the disk again on the main thread (#103). While that
-    /// look on disk is still under way the click follows nothing rather than wait.
+    /// the click does not ask the disk again (#103). While that look on disk is still
+    /// under way the click follows nothing rather than wait.
     /// The text is read here only when the cell was not looked at, as in a window
     /// that was not key.
     func clickedLink(at point: CGPoint) -> TerminalLink? {
@@ -202,18 +210,22 @@ extension TerminalView {
             NSWorkspace.shared.open(link.url)
             return
         }
-        // Followed to what it points at: `attributesOfItem` reports a link as a link.
-        // Only files and folders open, never a device, a FIFO or a socket, which a
-        // read could block on or never end.
-        let target = link.url.resolvingSymlinksInPath()
-        let type = try? FileManager.default.attributesOfItem(atPath: target.path)[.type] as? FileAttributeType
-        switch type {
-        case .typeDirectory:
-            NSWorkspace.shared.activateFileViewerSelecting([link.url])
-        case .typeRegular:
-            session?.onOpenFile?(link.url, link.line)
-        default:
-            NSSound.beep()
+        guard let window = session?.windowFiles?() else { return }
+        // The disk is asked what it is off the main thread (#103). Of several asked for while a disk is slow to
+        // answer, only the last is acted on, and none once the terminal is closed.
+        linkOpens += 1
+        let order = linkOpens
+        let url = link.url, line = link.line
+        TerminalFile.ask({ TerminalFile.target(of: url, root: window.root, tabs: window.tabs) }) { [weak self] target in
+            guard let self, self.linkOpens == order, let session = self.session, session.terminal != nil else { return }
+            switch target {
+            case .folder(let folder):
+                NSWorkspace.shared.activateFileViewerSelecting([folder])
+            case .file(let file):
+                session.onOpenFile?(file, line)
+            case .other:
+                NSSound.beep()
+            }
         }
     }
 

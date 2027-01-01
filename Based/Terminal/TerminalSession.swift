@@ -32,7 +32,9 @@ final class TerminalSession {
     /// The shell exited by itself.
     @ObservationIgnored var onExit: (() -> Void)?
     /// A link to a file was followed, to a line of it if the link named one.
-    @ObservationIgnored var onOpenFile: ((URL, Int?) -> Void)?
+    @ObservationIgnored var onOpenFile: ((TerminalFile.File, Int?) -> Void)?
+    /// The folder and the tabs of the window, which decide how a linked file opens (`TerminalFile.target`).
+    @ObservationIgnored var windowFiles: (() -> (root: URL, tabs: [URL])?)?
 
     @ObservationIgnored private let shell: String
     @ObservationIgnored private let directory: URL

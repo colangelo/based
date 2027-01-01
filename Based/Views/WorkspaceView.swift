@@ -237,6 +237,12 @@ struct WorkspaceView: View {
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
+        .background(alignment: .top) {
+            TitleBarDoubleClick {
+                workspace.isQuickOpenVisible || workspace.isCommandPaletteVisible || workspace.isMovePickerVisible
+            }
+            .frame(height: WorkspaceLayout.titleBarHeight)
+        }
         // Over the editor's tab row or the right sidebar, whichever is in the corner, so
         // that they stay in place when the sidebar comes and goes.
         .overlay(alignment: .topTrailing) {
@@ -312,6 +318,7 @@ struct WorkspaceView: View {
         Color.clear
             .frame(width: 8)
             .contentShape(.rect)
+            .titleBarControl()
             .offset(x: -4)
             .pointerStyle(.frameResize(position: .leading))
             .gesture(
@@ -336,6 +343,7 @@ struct WorkspaceView: View {
         Color.clear
             .frame(width: 8)
             .contentShape(.rect)
+            .titleBarControl()
             .offset(x: 4)
             .pointerStyle(.frameResize(position: .trailing))
             .gesture(
@@ -458,6 +466,7 @@ struct TitleBarIconButtonStyle: ButtonStyle {
                     in: .rect(cornerRadius: cornerRadius, style: .continuous)
                 )
                 .contentShape(.rect(cornerRadius: cornerRadius, style: .continuous))
+                .titleBarControl()
                 .onHover { isHovering = $0 }
                 .animation(.easeOut(duration: 0.12), value: isHovering)
         }
