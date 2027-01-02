@@ -723,8 +723,9 @@ final class TextController: NSObject, NSTextViewDelegate {
         jumpWhenShown { [weak self] in
             guard let self else { return }
             // Opens any fold the line is in.
-            textView.placeCursor(at: offset(ofLine: line))
-            scroll(toTopPlace: Double(line))
+            textView.setSelectedRange(NSRange(location: offset(ofLine: line), length: 0))
+            jump(toLine: line)
+            scrollToLeftEdge(y: scrollY)
             if takesFocus { focus() }
         }
     }
@@ -840,6 +841,21 @@ final class TextController: NSObject, NSTextViewDelegate {
 
     func scroll(toTopPlace place: Double) {
         scrollUntilSettled { y(atPosition: place) }
+    }
+
+    /// Goes to the start of a line without laying out all the text above it, which takes a second in a Markdown file of
+    /// 3,000 lines, and again at each jump: TextKit drops that layout once it draws the view somewhere else (#173).
+    /// Each try asks TextKit anew: scrolled by the few points it was off, it lays out everything above after all.
+    private func jump(toLine line: Int) {
+        let place = Double(line)
+        for _ in 0..<8 {
+            // In the last screen the line can't come to the top, and the end must be where the text really ends.
+            guard let y = estimatedY(atPosition: place), y < maxScrollY else { break }
+            setScrollY(y)
+            textView.textLayoutManager?.textViewportLayoutController.layoutViewport()
+            if let shownPlace, abs(shownPlace - place) < 0.05 { return }
+        }
+        scroll(toTopPlace: place)
     }
 
     /// The place to go back to when the text from `offset` on loses its layout; `nil` when that is all below the top

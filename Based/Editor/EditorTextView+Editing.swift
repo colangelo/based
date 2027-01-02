@@ -267,21 +267,41 @@ extension EditorTextView {
             scrollRangeToVisible(selectedRange())
             return
         }
-        layoutManager.ensureLayout(for: range)
-        guard let fragment = layoutManager.textLayoutFragment(for: location) else {
-            scrollRangeToVisible(selectedRange())
-            return
-        }
-        let visibleHeight = scrollView.contentView.bounds.height
-        let y = fragment.layoutFragmentFrame.midY + textContainerOrigin.y - visibleHeight / 2
-        let maxY = max(0, frame.height - visibleHeight)
-        // From the left edge, which is minus the inset the line-number gutter floats over: x = 0 put the first
-        // characters under the gutter (as restoring a tab did, e754c82).
         let clip = scrollView.contentView
-        clip.scroll(to: NSPoint(x: -clip.contentInsets.left, y: min(max(0, y), maxY)))
-        scrollView.reflectScrolledClipView(clip)
+        let visibleHeight = clip.bounds.height
+        /// Puts `middle`, a height in the text container, in the middle of the view.
+        func center(_ middle: CGFloat) {
+            let y = middle + textContainerOrigin.y - visibleHeight / 2
+            // From the left edge, which is minus the inset the line-number gutter floats over: x = 0 put the first
+            // characters under the gutter (as restoring a tab did, e754c82).
+            clip.scroll(to: NSPoint(x: -clip.contentInsets.left, y: min(max(0, y), max(0, frame.height - visibleHeight))))
+            scrollView.reflectScrolledClipView(clip)
+        }
+        // By the heights known now, as laying out all the text above takes seconds in a long file (#173). Each try asks
+        // TextKit anew: the heights it goes by change once the text there is laid out.
+        let viewport = layoutManager.textViewportLayoutController
+        for _ in 0..<4 {
+            let estimate = viewport.relocateViewport(to: location)
+            center(estimate + (layoutManager.textLayoutFragment(for: location)?.layoutFragmentFrame.height ?? 0) / 2)
+            viewport.layoutViewport()
+            if isDrawn(location) { break }
+        }
+        if !isDrawn(location) {
+            layoutManager.ensureLayout(for: range)
+            if let fragment = layoutManager.textLayoutFragment(for: location) { center(fragment.layoutFragmentFrame.midY) }
+        }
         // Sideways too, for long lines when wrapping is off.
         scrollRangeToVisible(selectedRange())
+    }
+
+    /// Whether the line at `location` is laid out where the view is.
+    private func isDrawn(_ location: NSTextLocation) -> Bool {
+        guard let layoutManager = textLayoutManager,
+              let drawn = layoutManager.textViewportLayoutController.viewportRange,
+              drawn.contains(location) || drawn.endLocation.compare(location) == .orderedSame,
+              let frame = layoutManager.textLayoutFragment(for: location)?.layoutFragmentFrame.offsetBy(dx: 0, dy: textContainerOrigin.y)
+        else { return false }
+        return frame.maxY > visibleRect.minY && frame.minY < visibleRect.maxY
     }
 
     // MARK: Helpers

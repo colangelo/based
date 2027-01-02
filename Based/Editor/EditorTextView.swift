@@ -193,6 +193,10 @@ final class EditorTextView: NSTextView {
         }
     }
 
+    /// The text starts after the inset. AppKit works that out again each time the view is shown or changes its width, and
+    /// lays out the whole text for it (#173).
+    override var textContainerOrigin: NSPoint { NSPoint(x: textContainerInset.width, y: textContainerInset.height) }
+
     override func didChangeText() {
         super.didChangeText()
         caretsDidSeeTextChange()
@@ -330,7 +334,7 @@ final class EditorTextView: NSTextView {
         let scale = window?.backingScaleFactor ?? 2
         let documentStart = layoutManager.documentRange.location
         let top = CGPoint(x: 0, y: max(0, dirtyRect.minY - origin.y))
-        let start = layoutManager.textLayoutFragment(for: top)?.rangeInElement.location ?? documentStart
+        let start = layoutManager.locationDrawn(at: top)
 
         SyntaxTheme.indentGuide.setFill()
         var previousIndent: Int?
@@ -390,8 +394,7 @@ final class EditorTextView: NSTextView {
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         defer { context.textMatrix = textMatrix }
         let top = CGPoint(x: 0, y: max(0, dirtyRect.minY - origin.y))
-        let start = layoutManager.textLayoutFragment(for: top)?.rangeInElement.location
-            ?? layoutManager.documentRange.location
+        let start = layoutManager.locationDrawn(at: top)
 
         layoutManager.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
             let frame = fragment.layoutFragmentFrame

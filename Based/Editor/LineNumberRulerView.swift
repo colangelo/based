@@ -134,7 +134,7 @@ final class LineNumberRulerView: NSRulerView {
         let top = CGPoint(x: 0, y: max(0, visible.minY - origin.y))
         let bottom = visible.maxY - origin.y
         let documentStart = layoutManager.documentRange.location
-        let start = layoutManager.textLayoutFragment(for: top)?.rangeInElement.location ?? documentStart
+        let start = layoutManager.locationDrawn(at: top)
 
         let currentLine = lineIndex(for: textView.selectedRange().location)
         let context = NSGraphicsContext.current?.cgContext

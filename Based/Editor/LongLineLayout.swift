@@ -51,3 +51,16 @@ final class ClippedLayoutFragment: NSTextLayoutFragment {
         }
     }
 }
+
+extension NSTextLayoutManager {
+    /// The start of the line at `point`, to draw from there. Just after an edit the line may have no layout for a moment;
+    /// then the first line laid out for the view, as from the start of the file all the text above it would be laid
+    /// out: half a second at the first letter typed after a jump far down a Markdown file of 3,000 lines (#173).
+    func locationDrawn(at point: CGPoint) -> NSTextLocation {
+        if let line = textLayoutFragment(for: point) { return line.rangeInElement.location }
+        guard let first = textViewportLayoutController.viewportRange?.location, documentRange.contains(first) else {
+            return documentRange.location
+        }
+        return first
+    }
+}

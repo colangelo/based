@@ -58,7 +58,7 @@ extension EditorTextView {
         let origin = textContainerOrigin
         let documentStart = layoutManager.documentRange.location
         let top = CGPoint(x: 0, y: max(0, dirtyRect.minY - origin.y))
-        let start = layoutManager.textLayoutFragment(for: top)?.rangeInElement.location ?? documentStart
+        let start = layoutManager.locationDrawn(at: top)
         var shade: NSRect?
         layoutManager.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
             let frame = fragment.layoutFragmentFrame
