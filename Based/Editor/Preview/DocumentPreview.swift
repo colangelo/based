@@ -894,8 +894,13 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
         else if (header) window.scrollTo(window.scrollX, window.scrollY + target.getBoundingClientRect().top - header);
         else target.scrollIntoView({ block: 'start' });
         this.settle();
+        this.sentTo = line;
       },
+      // The line of the source it was last sent to, which can be further down a block than the page can go.
+      sentTo: null,
       topLine() {
+        // Not scrolled since: back to that very line, not to the start of its block.
+        if (this.sentTo !== null && Math.abs(window.scrollY - this.settled) < 2) return this.sentTo;
         // At the top, the source starts from its first line too, not the first block's.
         if (window.scrollY < 1) return 1;
         const top = this.headerHeight() + 1;
@@ -948,6 +953,7 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
         // Not for a rounding error, when it's the editor that has followed the page.
         if (Math.abs(y - window.scrollY) > 1.5) window.scrollTo(window.scrollX, y);
         this.settle();
+        this.sentTo = null;
       },
       place() {
         // The one as far down the window as it is down the text.
@@ -988,6 +994,7 @@ final class DocumentPreview: NSObject, WKNavigationDelegate {
 
       // Puts in the blocks that differ, and leaves the ones before and after them.
       update(body, css) {
+        this.sentTo = null;
         const style = document.querySelector('head > style');
         if (style.textContent !== css) style.textContent = css;
         const article = document.querySelector('article');

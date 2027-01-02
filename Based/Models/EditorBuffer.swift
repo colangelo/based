@@ -626,6 +626,9 @@ final class EditorBuffer: Identifiable {
 
     // MARK: Preview
 
+    /// The editor's top line when the preview last took its place.
+    @ObservationIgnored private var lineLeftForPreview: Int?
+
     /// Switches between source, preview and both, keeping roughly the same place in the
     /// document. Without `keepingPlace` the editor comes back where it was: it's
     /// about to go somewhere else.
@@ -639,7 +642,9 @@ final class EditorBuffer: Identifiable {
             let preview = self.preview ?? makePreview(format: format)
             self.preview = preview
             // The saved line: a file can open in its preview, its editor not shown yet.
-            preview.show(controller.textView.string, line: controller.savedTopLine)
+            let line = controller.savedTopLine
+            lineLeftForPreview = line
+            preview.show(controller.textView.string, line: line)
             viewMode = mode
         case (.sideBySide, _):
             // Both are at the same place already.
@@ -653,8 +658,8 @@ final class EditorBuffer: Identifiable {
         case (.preview, _):
             preview?.topVisibleLine { [weak self] line in
                 // Gone to once the editor is back in the card, in place of any line
-                // it still had to go to.
-                controller.restorePosition(cursor: nil, topLine: line)
+                // it still had to go to. Not when the page wasn't scrolled: the editor is at its place still.
+                if line != self?.lineLeftForPreview { controller.restorePosition(cursor: nil, topLine: line) }
                 self?.viewMode = mode
             }
         }

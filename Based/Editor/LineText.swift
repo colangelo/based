@@ -132,6 +132,73 @@ nonisolated enum LineText {
         return NSRange(location: start, length: max(moved(NSMaxRange(selection)) - start, 0))
     }
 
+    /// A line to find again after a change made elsewhere: where it starts, and its text with that of the lines after
+    /// it, each with its line break.
+    struct Landmark: Equatable {
+        var offset: Int
+        let lines: [String]
+
+        init(offset: Int, in text: NSString, lineCount: Int = 20) {
+            self.offset = offset
+            var lines: [String] = []
+            var next = offset
+            while lines.count < lineCount, next < text.length {
+                let range = text.lineRange(for: NSRange(location: next, length: 0))
+                // Not the megabyte of a minified file.
+                guard range.length <= 2_000 else { break }
+                lines.append(text.substring(with: range))
+                next = NSMaxRange(range)
+            }
+            self.lines = lines
+        }
+
+        /// Where the line starts in `text`, which has `length` units in place of `range` of the text before. A change
+        /// above it moves it along, one below leaves it. One around it, as when a program changed a file in several
+        /// places at once, has it looked for by its text, or by that of the lines after it if it's gone.
+        func offset(replacing range: NSRange, with length: Int, in text: NSString) -> Int {
+            if offset >= NSMaxRange(range) { return offset + length - range.length }
+            if offset <= range.location { return offset }
+            let changed = NSRange(location: range.location, length: min(length, text.length - range.location))
+            let searched = text.lineRange(for: changed)
+            var expected = offset
+            for index in lines.indices {
+                // Three lines together: one alone may be a brace, or empty.
+                let wanted = lines[index..<min(index + 3, lines.count)].joined()
+                if wanted.contains(where: { $0.isLetter || $0.isNumber }),
+                   let found = Self.nearest(wanted, to: expected, in: searched, of: text) {
+                    return Self.start(ofLine: index, above: found, in: text)
+                }
+                expected += (lines[index] as NSString).length
+            }
+            return text.lineRange(for: NSRange(location: min(offset, text.length), length: 0)).location
+        }
+
+        /// The start of the line `wanted` is found at, closest to `place`.
+        private static func nearest(_ wanted: String, to place: Int, in range: NSRange, of text: NSString) -> Int? {
+            var best: Int?
+            var from = range.location
+            while from < NSMaxRange(range) {
+                let found = text.range(of: wanted, options: .literal, range: NSRange(location: from, length: text.length - from)).location
+                guard found != NSNotFound, found < NSMaxRange(range) else { break }
+                if found == 0 || LineText.isLineBreak(text.character(at: found - 1)) {
+                    // They come in order: once further away than the last, no later one is closer.
+                    if let best, abs(best - place) <= abs(found - place) { return best }
+                    best = found
+                }
+                from = found + 1
+            }
+            return best
+        }
+
+        private static func start(ofLine count: Int, above offset: Int, in text: NSString) -> Int {
+            var start = offset
+            for _ in 0..<count where start > 0 {
+                start = text.lineRange(for: NSRange(location: start - 1, length: 0)).location
+            }
+            return start
+        }
+    }
+
     /// The edit that puts the text back as it was before `edit`.
     static func inverted(_ edit: [Replacement]) -> [Replacement] {
         var shift = 0

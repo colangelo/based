@@ -204,6 +204,10 @@ final class TextController: NSObject, NSTextViewDelegate {
             self, selector: #selector(syntaxThemeDidChange),
             name: .syntaxThemeDidChange, object: nil
         )
+        for name in [Notification.Name.NSUndoManagerWillUndoChange, .NSUndoManagerWillRedoChange] {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(undoManagerWillChange), name: name, object: shared.undoManager)
+        }
         scrollView.onUserScroll = { [weak self] in self?.stopKeepingPlace() }
         scrollView.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(
@@ -1072,6 +1076,7 @@ final class TextController: NSObject, NSTextViewDelegate {
             editor.find.textDidChange()
             editor.finishFoldAnimation()
             if editor !== self { editor.textView.needsDisplay = true }
+            editor.returnToLandmark()
         }
         cursor.caretDidMove()
         buffer?.textRevision &+= 1
@@ -1083,6 +1088,34 @@ final class TextController: NSObject, NSTextViewDelegate {
     }
 
     // MARK: Edits made in another editor
+
+    /// The line at the top of this view, to be found again after an edit that isn't typed in it: the file changed on
+    /// disk, the other pane's edit. With it, how far through the line the view starts (#184).
+    private var landmark: (line: LineText.Landmark, through: Double)?
+
+    /// Before such an edit, while the text and its layout are still the old ones.
+    private func setLandmark() {
+        landmark = nil
+        guard keepsPlace else { return }
+        let place = topPlace
+        guard place >= 1, Int(place) <= lineCount else { return }
+        let line = Int(place)
+        landmark = (LineText.Landmark(offset: offset(ofLine: line), in: textView.string as NSString), place - Double(line))
+    }
+
+    /// Once the text and its lines are the new ones.
+    private func returnToLandmark() {
+        guard let landmark else { return }
+        self.landmark = nil
+        keepPlace(Double(lineNumber(at: landmark.line.offset)) + landmark.through)
+        followKeptPlace()
+    }
+
+    /// Undo and redo made in the other pane.
+    @objc private func undoManagerWillChange() {
+        guard view.window != nil, textView.window?.firstResponder !== textView else { return }
+        setLandmark()
+    }
 
     /// Whether the edit being made to the text is this editor's own.
     private var isMakingEdit = false
@@ -1098,6 +1131,9 @@ final class TextController: NSObject, NSTextViewDelegate {
                 .sorted { $0.range.location < $1.range.location }
         }
         shared.replacements = replacements
+        if !isReplacingText {
+            for editor in shared.editors.allObjects where editor !== self { editor.setLandmark() }
+        }
         // An edit is over within the event that makes it, whether or not it got as
         // far as `textDidChange`.
         DispatchQueue.main.async { [weak self] in
@@ -1119,6 +1155,12 @@ final class TextController: NSObject, NSTextViewDelegate {
         if (notification.object as? NSTextStorage)?.editedMask.contains(.editedCharacters) == true {
             heldPlace = nil
             stopKeepingPlace()
+            if let storage = notification.object as? NSTextStorage, let line = landmark?.line {
+                let edited = storage.editedRange
+                landmark?.line.offset = line.offset(
+                    replacing: NSRange(location: edited.location, length: edited.length - storage.changeInLength),
+                    with: edited.length, in: storage.mutableString)
+            }
         }
         guard !isMakingEdit, let storage = notification.object as? NSTextStorage,
               storage.editedMask.contains(.editedCharacters) else { return }
@@ -1183,7 +1225,10 @@ final class TextController: NSObject, NSTextViewDelegate {
 
         isReplacingText = true
         defer { isReplacingText = false }
-        for editor in self.shared.editors.allObjects { editor.textView.redetectIndentation() }
+        for editor in self.shared.editors.allObjects {
+            editor.textView.redetectIndentation()
+            editor.setLandmark()
+        }
         guard textView.shouldChangeText(in: range, replacementString: replacement) else { return false }
         textView.replaceCharacters(in: range, with: replacement)
         textView.didChangeText()

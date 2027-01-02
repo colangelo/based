@@ -43,7 +43,8 @@ nonisolated enum TextFile {
     /// new file put in the old one's place, which has none of the old one's extended attributes, so they are read
     /// before and put back after (Finder tags, the download flag, anything `xattr -w` set). A file with more than one
     /// hard link is written in place instead, as a new file would cut the link and leave the other names with the old
-    /// text; that write is not atomic. One it can't open for writing (read-only) is written atomically, as before.
+    /// text; that write is not atomic. One it can't open for writing (read-only) is written atomically, as before, and so
+    /// is one in `node_modules`: pnpm links those to its store, which every project with the package shares (#174).
     /// The file keeps its download flag (`com.apple.quarantine`), or takes the one of `source` (Save As): a downloaded
     /// page that lost the flag would open in the preview with its limits off (#102).
     static func write(_ data: Data, to url: URL, quarantineFrom source: URL? = nil) throws {
@@ -51,7 +52,7 @@ nonisolated enum TextFile {
         let downloadFlag = quarantine(of: source ?? url).map { [(quarantineName, $0)] } ?? []
         var info = stat()
         let isRegularFile = stat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
-        if isRegularFile, info.st_nlink > 1, try writeInPlace(data, to: path, file: info) {
+        if isRegularFile, info.st_nlink > 1, !url.pathComponents.contains("node_modules"), try writeInPlace(data, to: path, file: info) {
             setExtendedAttributes(downloadFlag, on: path)
             return
         }
