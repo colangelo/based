@@ -229,6 +229,16 @@ final class TextController: NSObject, NSTextViewDelegate {
         highlighter.didTokenize = { [weak shared] text, tokens in
             shared?.folding.analyze(text, tokens: tokens)
         }
+        highlighter.willColor = { [weak shared] offset, coloring in
+            let places = (shared?.editors.allObjects ?? []).compactMap { editor in
+                editor.placeMoved(byLayoutFrom: offset).map { (editor, $0) }
+            }
+            coloring()
+            for (editor, place) in places {
+                editor.scroll(toTopPlace: place)
+                editor.hold(place)
+            }
+        }
         shared.highlighter = highlighter
         highlighter.highlightNow()
     }
@@ -277,6 +287,7 @@ final class TextController: NSObject, NSTextViewDelegate {
         let folding = shared.folding!
         let isFolding = !folding.isFolded(region)
         let editors = shared.editors.allObjects
+        for editor in editors { editor.heldPlace = nil }
         for editor in editors { editor.finishFoldAnimation() }
         if isFolding {
             for editor in editors { editor.textView.moveSelection(outOf: region.hidden) }
@@ -300,6 +311,7 @@ final class TextController: NSObject, NSTextViewDelegate {
         let folding = shared.folding!
         let text = textView.string as NSString
         let selection = textView.selectedRange()
+        for editor in shared.editors.allObjects { editor.heldPlace = nil }
         switch command {
         case .fold:
             // As the ribbon finds the block beside a line: the innermost one, here the innermost still open.
@@ -417,6 +429,7 @@ final class TextController: NSObject, NSTextViewDelegate {
         // Against the width in effect, not the one last set: something can reset it (the lines ran under
         // the minimap again in one window, 0.6.8).
         guard abs(width - container.size.width) > 0.5 else { return }
+        heldPlace = nil
         container.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
         textView.textLayoutManager?.textViewportLayoutController.layoutViewport()
         textView.needsDisplay = true
@@ -425,6 +438,15 @@ final class TextController: NSObject, NSTextViewDelegate {
 
     @objc private func applyWrapping() {
         applyScrollBars()
+        heldPlace = nil
+        // A tab that hasn't been shown has no width yet. Setting one of 0 laid out all of its text, which was most of
+        // what a window with many saved tabs took to open (#173); `updateWrapWidth` sets the real one.
+        if EditorSettings.shared.wrapsLines, scrollView.contentView.frame.width <= 0 {
+            textView.isHorizontallyResizable = false
+            textView.autoresizingMask = []
+            textView.textContainer?.widthTracksTextView = false
+            return
+        }
         // The gutter floats over the scrolling area, so it isn't counted out of contentSize.
         let gutter = scrollView.rulersVisible ? (lineNumbers?.ruleThickness ?? 0) : 0
         let width = max(0, scrollView.contentView.frame.width - gutter)
@@ -505,19 +527,47 @@ final class TextController: NSObject, NSTextViewDelegate {
     func didAppear() {
         if let jump = pendingJump {
             pendingJump = nil
+            settleWidth()
             jump()
+            hold(position(atY: scrollY))
             return
         }
         guard let line = pendingTopLine else { return }
         pendingTopLine = nil
+        settleWidth()
         scroll(toLine: line)
+        hold(Double(line))
+    }
+
+    /// Wraps the lines at the width they will keep. The minimap's room is otherwise taken a turn later: the lines
+    /// wrapped again after the scroll, and a saved tab came back up to a fifth of the file higher at each launch (#101).
+    private func settleWidth() {
+        view.layoutSubtreeIfNeeded()
+        updateWrapWidth()
+    }
+
+    /// The place Based last put at the top of the view, and the scroll position that took. While the view is still
+    /// there, this is what's at its top. Asking the layout isn't reliable: TextKit drops the lines above the view at
+    /// times, a big file's first drawing for one, and then takes their heights from an estimate.
+    private var heldPlace: (place: Double, y: CGFloat)?
+
+    private func hold(_ place: Double) {
+        // At the end of the text the view stops short of it.
+        heldPlace = (scrollY < maxScrollY - 1 ? place : position(atY: scrollY), scrollY)
+    }
+
+    private var placeStillHeld: Double? {
+        heldPlace.flatMap { abs($0.y - scrollY) < 0.5 ? $0.place : nil }
     }
 
     /// Runs `jump`, which goes to a place in the text, once the view is on screen:
     /// it may be about to take over from the preview. Any saved place gives way.
     private func jumpWhenShown(_ jump: @escaping () -> Void) {
         pendingTopLine = nil
-        if view.window == nil { pendingJump = jump } else { jump() }
+        guard view.window != nil else { return pendingJump = jump }
+        settleWidth()
+        jump()
+        hold(position(atY: scrollY))
     }
 
     /// Called just before another tab's editor, or a preview, replaces this one.
@@ -664,11 +714,20 @@ final class TextController: NSObject, NSTextViewDelegate {
     /// text once the lines have wrapped to another width.
     var topPlace: Double {
         // The editor may be on its way to a line, as when it joins the preview.
-        pendingTopLine.map(Double.init) ?? position(atY: scrollY)
+        pendingTopLine.map(Double.init) ?? placeStillHeld ?? position(atY: scrollY)
     }
 
     func scroll(toTopPlace place: Double) {
         scrollUntilSettled { y(atPosition: place) }
+    }
+
+    /// The place to go back to when the text from `offset` on loses its layout; `nil` when that is all below the top
+    /// of the view, which then stays where it is. A big file gets its colors after it's shown, by when it may have
+    /// gone to a line: the text above went back to estimated heights, and the view was left hundreds of lines off.
+    private func placeMoved(byLayoutFrom offset: Int) -> Double? {
+        guard view.window != nil, pendingTopLine == nil, scrollY > 0 else { return nil }
+        let place = topPlace
+        return offset < self.offset(ofLine: max(Int(place), 1)) ? place : nil
     }
 
     private var resizeObserver: (any NSObjectProtocol)?
@@ -810,6 +869,7 @@ final class TextController: NSObject, NSTextViewDelegate {
 
     /// Restyles the text in place; this doesn't touch undo or mark the file dirty.
     @objc private func fontSizeDidChange() {
+        heldPlace = nil
         let size = EditorSettings.shared.fontSize
         let font = Self.font(ofSize: size)
         textView.font = font
@@ -963,6 +1023,7 @@ final class TextController: NSObject, NSTextViewDelegate {
     /// selection here stays on the text it was on, moving with what was put in or
     /// taken out before it.
     @objc private func storageWillProcessEditing(_ notification: Notification) {
+        if (notification.object as? NSTextStorage)?.editedMask.contains(.editedCharacters) == true { heldPlace = nil }
         guard !isMakingEdit, let storage = notification.object as? NSTextStorage,
               storage.editedMask.contains(.editedCharacters) else { return }
         // Its carets would be on the wrong text.
@@ -1045,6 +1106,7 @@ final class TextController: NSObject, NSTextViewDelegate {
 
     /// The 1-based line shown at the top of the editor.
     func topVisibleLine() -> Int {
+        if let placeStillHeld { return max(Int(placeStillHeld), 1) }
         guard let layoutManager = textView.textLayoutManager,
               let contentManager = layoutManager.textContentManager else { return 1 }
         // A point into the view, so pixel rounding at a line boundary doesn't pick the

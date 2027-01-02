@@ -187,13 +187,20 @@ struct FileTreeView: View {
                     // A flat list of the visible nodes, each indented by its depth, so the
                     // rows can draw their own compact disclosure chevrons.
                     ForEach(rows) { row in
-                        switch row.kind {
-                        case .node(let node):
-                            FileNodeRow(node: node, depth: row.depth, workspace: workspace)
-                        case .draft(let folder, let isDirectory):
-                            NewItemRow(folder: folder, isDirectory: isDirectory, depth: row.depth, workspace: workspace)
-                                .selectionDisabled()
+                        // The stack makes each element one row, whatever is in it. With the
+                        // `switch` here instead, the list walked all the rows before each one
+                        // at every change: with 3,000 on show an edit took 3 s. What the list
+                        // asks of a row goes on the stack, which hides what's set inside.
+                        VStack(spacing: 0) {
+                            switch row.kind {
+                            case .node(let node):
+                                FileNodeRow(node: node, depth: row.depth, workspace: workspace)
+                            case .draft(let folder, let isDirectory):
+                                NewItemRow(folder: folder, isDirectory: isDirectory, depth: row.depth, workspace: workspace)
+                            }
                         }
+                        .selectionDisabled(row.url == nil)
+                        .listRowBackground(SelectionHighlight(url: row.url, workspace: workspace))
                     }
                 }
                 // Room to scroll the last rows up from under the filter field
@@ -888,8 +895,6 @@ private struct FileNodeRow: View {
         .font(.system(size: EditorSettings.shared.sidebarFontSize))
         // Not a hint, which would put a view in every row for the few that are links.
         .help(linkHelp)
-        .tag(node.url)
-        .listRowBackground(SelectionHighlight(isSelected: workspace.selection == node.url))
         .contextMenu { FileNodeMenu(node: node, workspace: workspace) }
         .modifier(MoveDropTarget(node: node, workspace: workspace, isEnabled: !isPinned))
     }
@@ -1042,10 +1047,12 @@ private struct FileNodeMenu: View {
 /// grey after a click, which doesn't give the list keyboard focus, but turns the
 /// accent colour whenever the list does have focus (after a rename, say).
 private struct SelectionHighlight: View {
-    let isSelected: Bool
+    /// The row's file or folder; `nil` for a name field, which is never selected.
+    let url: URL?
+    let workspace: WorkspaceModel
 
     var body: some View {
-        if isSelected {
+        if let url, workspace.selection == url {
             // The shape, inset and shade of the list's own unfocused highlight. A
             // `Color`, as the `.primary` style can turn white on a selected row.
             SelectionHighlightShape()

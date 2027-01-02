@@ -16,6 +16,9 @@ final class SyntaxHighlighter {
     /// own view, when this isn't given.
     var isComposing: (() -> Bool)?
 
+    /// Runs the coloring it's given, which changes the text from an offset on: its paragraphs lose their layout.
+    var willColor: ((_ from: Int, _ coloring: () -> Void) -> Void)?
+
     /// Gets the tokens of each pass, and the copy of the text they were found in.
     var didTokenize: ((NSString, [SyntaxToken]) -> Void)?
 
@@ -97,10 +100,13 @@ final class SyntaxHighlighter {
             plain: theme.plainColor
         )
         guard !changes.isEmpty else { return }
-        storage.beginEditing()
-        for change in changes {
-            storage.addAttribute(.foregroundColor, value: change.color, range: change.range)
+        let coloring = {
+            storage.beginEditing()
+            for change in changes {
+                storage.addAttribute(.foregroundColor, value: change.color, range: change.range)
+            }
+            storage.endEditing()
         }
-        storage.endEditing()
+        if let willColor { willColor(changes[0].range.location, coloring) } else { coloring() }
     }
 }
