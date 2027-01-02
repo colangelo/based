@@ -258,6 +258,15 @@ extension EditorTextView {
         if clamped.length > 0 { showFindIndicator(for: clamped) }
     }
 
+    /// Scrolls no further than it takes to see the cursor, or to the middle when TextKit doesn't get there.
+    func showSelection() {
+        scrollRangeToVisible(selectedRange())
+        guard let content = textLayoutManager?.textContentManager,
+              let location = content.location(content.documentRange.location, offsetBy: selectedRange().location),
+              !isDrawn(location) else { return }
+        centerSelection()
+    }
+
     private func centerSelection() {
         guard let layoutManager = textLayoutManager,
               let contentManager = layoutManager.textContentManager,

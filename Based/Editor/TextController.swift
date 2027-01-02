@@ -347,12 +347,18 @@ final class TextController: NSObject, NSTextViewDelegate {
                 for region in folding.regions { editor.textView.moveSelection(outOf: region.hidden) }
             }
             folding.foldAll()
-            textView.scrollRangeToVisible(textView.selectedRange())
+            showSelectionAfterFolding()
         case .unfoldAll:
             finishFoldAnimation()
             folding.unfoldAll()
-            textView.scrollRangeToVisible(textView.selectedRange())
+            showSelectionAfterFolding()
         }
+    }
+
+    /// The text is suddenly a fraction of its height, or many times it, and the view takes the new one a moment later.
+    private func showSelectionAfterFolding() {
+        textView.sizeToFit()
+        textView.showSelection()
     }
 
     private weak var foldAnimation: FoldAnimation?
@@ -562,9 +568,7 @@ final class TextController: NSObject, NSTextViewDelegate {
         if let jump = pendingJump {
             pendingJump = nil
             settleWidth()
-            jump()
-            hold(position(atY: scrollY))
-            return
+            return land(jump)
         }
         guard let line = pendingTopLine else { return }
         pendingTopLine = nil
@@ -628,15 +632,22 @@ final class TextController: NSObject, NSTextViewDelegate {
 
     /// Scrolls exactly to the kept place, then looks at what is drawn there: TextKit may estimate the heights above
     /// again once it draws, and the same scroll position is then other text.
-    private func settleKeptPlace(after delay: TimeInterval, looks: Int, isFirst: Bool = true) {
+    /// After a `jump`, which was there already, only the looks.
+    private func settleKeptPlace(after delay: TimeInterval, looks: Int, isFirst: Bool = true, afterJump: Bool = false) {
         keepingEnd?.cancel()
         let end = DispatchWorkItem { [weak self] in
             guard let self, let place = keptPlace else { return }
             guard view.window != nil else { return stopKeepingPlace() }
             // Nothing drawn there at all: the view is past where the text is now.
-            let isThere = shownPlace.map { abs($0 - place) < 0.05 } ?? false
-            if isFirst || !isThere { scroll(toTopPlace: place) }
-            if looks > 0 { return settleKeptPlace(after: 0.05, looks: looks - 1, isFirst: false) }
+            // At the end of the text the view stops short of the place.
+            let isAtEnd = scrollY >= maxScrollY - 1
+            let isThere = shownPlace.map { abs($0 - place) < 0.05 || (isAtEnd && $0 < place) } ?? false
+            if afterJump {
+                if !isThere, !jump(toTopPlace: place) { scroll(toTopPlace: place) }
+            } else if isFirst || !isThere {
+                scroll(toTopPlace: place)
+            }
+            if looks > 0 { return settleKeptPlace(after: 0.05, looks: looks - 1, isFirst: false, afterJump: afterJump) }
             stopKeepingPlace()
             hold(place)
         }
@@ -686,8 +697,17 @@ final class TextController: NSObject, NSTextViewDelegate {
         pendingTopLine = nil
         guard view.window != nil else { return pendingJump = jump }
         settleWidth()
+        land(jump)
+    }
+
+    /// Makes a jump, then looks a few times whether the view still shows where it went: TextKit may take the heights
+    /// above from other estimates once it draws, and the text moves away under the view (#185).
+    private func land(_ jump: () -> Void) {
         jump()
         hold(position(atY: scrollY))
+        guard let place = keptPlace ?? shownPlace, place > 1 else { return }
+        keptPlace = place
+        settleKeptPlace(after: 0.02, looks: 3, isFirst: false, afterJump: true)
     }
 
     /// Called just before another tab's editor, or a preview, replaces this one.
@@ -724,9 +744,12 @@ final class TextController: NSObject, NSTextViewDelegate {
             guard let self else { return }
             // Opens any fold the line is in.
             textView.setSelectedRange(NSRange(location: offset(ofLine: line), length: 0))
-            jump(toLine: line)
+            let place = Double(line)
+            if !jump(toTopPlace: place) { scroll(toTopPlace: place) }
             scrollToLeftEdge(y: scrollY)
             if takesFocus { focus() }
+            // Here, not where a jump that failed has ended.
+            keptPlace = place
         }
     }
 
@@ -843,19 +866,18 @@ final class TextController: NSObject, NSTextViewDelegate {
         scrollUntilSettled { y(atPosition: place) }
     }
 
-    /// Goes to the start of a line without laying out all the text above it, which takes a second in a Markdown file of
-    /// 3,000 lines, and again at each jump: TextKit drops that layout once it draws the view somewhere else (#173).
-    /// Each try asks TextKit anew: scrolled by the few points it was off, it lays out everything above after all.
-    private func jump(toLine line: Int) {
-        let place = Double(line)
+    /// Goes to a place without laying out all the text above it, which takes a second in a Markdown file of 3,000 lines,
+    /// and again at each jump: TextKit drops that layout once it draws the view somewhere else (#173). Each try asks
+    /// TextKit anew: scrolled by the few points it was off, it lays out everything above after all. Returns whether the
+    /// place is then the one drawn at the top; never in the last screen, where no line but one comes to the top.
+    private func jump(toTopPlace place: Double) -> Bool {
         for _ in 0..<8 {
-            // In the last screen the line can't come to the top, and the end must be where the text really ends.
-            guard let y = estimatedY(atPosition: place), y < maxScrollY else { break }
+            guard let y = estimatedY(atPosition: place), y < maxScrollY else { return false }
             setScrollY(y)
             textView.textLayoutManager?.textViewportLayoutController.layoutViewport()
-            if let shownPlace, abs(shownPlace - place) < 0.05 { return }
+            if let shownPlace, abs(shownPlace - place) < 0.05 { return true }
         }
-        scroll(toTopPlace: place)
+        return false
     }
 
     /// The place to go back to when the text from `offset` on loses its layout; `nil` when that is all below the top
