@@ -214,7 +214,15 @@ nonisolated enum ProjectFileIndex {
         ".git", ".hg", ".svn", "node_modules", ".build", ".swiftpm", "DerivedData", "Pods",
     ]
 
-    static func scan(root: URL) -> Listing {
+    static let home = GitRepository.canonicalPath(FileManager().homeDirectoryForCurrentUser.path(percentEncoded: false).trimmingTrailingSlash)
+
+    /// The home folder's own Library and Trash, in a window on the home folder or above it: other apps' data, which
+    /// macOS asks the user about when it's read (#182). A window on one of them, or on a folder in it, still lists it.
+    static func isPrivate(_ path: String, home: String) -> Bool {
+        path == home + "/Library" || path == home + "/.Trash"
+    }
+
+    static func scan(root: URL, home: String = home) -> Listing {
         let rootPath = root.path(percentEncoded: false).trimmingTrailingSlash
         // Where a link's target lies is judged on real paths (a project under /tmp is under /private/tmp).
         let realRootPath = root.resolvingSymlinksInPath().path(percentEncoded: false).trimmingTrailingSlash
@@ -254,7 +262,7 @@ nonisolated enum ProjectFileIndex {
             }
             let isDirectory = values?.isSymbolicLink != true && values?.isDirectory == true
             if isDirectory {
-                if skippedFolders.contains(name) || rules.isIgnored(relative, isDirectory: true) {
+                if skippedFolders.contains(name) || isPrivate(path, home: home) || rules.isIgnored(relative, isDirectory: true) {
                     enumerator.skipDescendants()
                 } else {
                     rulesByFolder[relative] = rules.adding(

@@ -134,7 +134,7 @@ extension ProjectFileIndex {
             let relative = String(path.dropFirst(walkedPath.count + 1))
             let parent = relative.lastIndex(of: "/").map { String(relative[..<$0]) } ?? ""
             let rules = rulesByFolder[parent] ?? rootRules
-            if skippedFolders.contains(url.lastPathComponent) || rules.isIgnored(relative, isDirectory: true) {
+            if skippedFolders.contains(url.lastPathComponent) || isPrivate(path, home: home) || rules.isIgnored(relative, isDirectory: true) {
                 enumerator.skipDescendants()
                 continue
             }

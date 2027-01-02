@@ -156,7 +156,8 @@ Everything Based does, its keyboard shortcuts and its command line. The short ve
   to, opens with the limits of a file from outside (see the reader, below). Closing a terminal, its window or Based asks first while a
   program is running in it.
 - **Picks up where you left off.** Projects reopen their tabs, and recent projects
-  are on the welcome window. Unsaved edits and untitled tabs of a project come back
+  are on the welcome window. A single file that belongs to no project opens in a window on its
+  folder, which doesn't become a recent project. Unsaved edits and untitled tabs of a project come back
   too, after a crash or a force quit as well, so quitting does not ask about them
   (Settings › General, or `projects.hotExit` in the settings file, turns this off).
 - **A reader for Markdown and HTML.** A `.md` or `.html` file no open project contains, opened from Finder,

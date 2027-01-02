@@ -213,7 +213,7 @@ final class ExternalOpener {
     private func openReader(containing url: URL) -> WorkspaceModel? {
         readers.values
             .compactMap(\.workspace)
-            .filter { Self.relativeComponents(of: url, in: $0.rootURL) != nil }
+            .filter { Self.takes(url, in: $0) }
             .max { Self.components($0.rootURL).count < Self.components($1.rootURL).count }
     }
 
@@ -289,7 +289,8 @@ final class ExternalOpener {
             return
         }
         do {
-            let project = try RecentProjectsStore.shared.register(Self.projectFolder(for: url))
+            let folder = Self.projectFolder(for: url)
+            let project = try RecentProjectsStore.shared.register(folder, forFile: !Self.isRepository(folder))
             openProjectWindow(project.id, for: url, openWindow: openWindow)
         } catch {
             didNotOpen([url])
@@ -356,8 +357,20 @@ final class ExternalOpener {
     private func openWorkspace(containing url: URL) -> WorkspaceModel? {
         workspaces
             .compactMap(\.workspace)
-            .filter { Self.relativeComponents(of: url, in: $0.rootURL) != nil }
+            .filter { Self.takes(url, in: $0) }
             .max { Self.components($0.rootURL).count < Self.components($1.rootURL).count }
+    }
+
+    /// Whether `url` opens as a tab in this window: see `RecentList.takes`.
+    private static func takes(_ url: URL, in workspace: WorkspaceModel) -> Bool {
+        let root = workspace.rootURL
+        let isForFile = RecentProjectsStore.shared.isOpenedForFile(path: root.standardizedFileURL.path(percentEncoded: false).trimmingTrailingSlash)
+            ?? (workspace.isReader && !isRepository(root))
+        return RecentList.takes(components(url), root: components(root), onlyDirectly: isForFile)
+    }
+
+    static func isRepository(_ folder: URL) -> Bool {
+        FileManager.default.fileExists(atPath: folder.appending(path: ".git").path(percentEncoded: false))
     }
 
     /// The folder to open a project window on for a file no open project contains:
@@ -377,8 +390,7 @@ final class ExternalOpener {
         guard components(folder).starts(with: home) else { return folder }
         var candidate = folder
         while components(candidate).count > home.count {
-            let git = candidate.appending(path: ".git").path(percentEncoded: false)
-            if FileManager.default.fileExists(atPath: git) { return candidate }
+            if isRepository(candidate) { return candidate }
             candidate = candidate.deletingLastPathComponent()
         }
         return folder

@@ -127,20 +127,21 @@ extension WorkspaceWindow {
             if scratch.openTabs.isEmpty { scratch.window?.close() }
             return
         }
-        promote(scratch, toFolder: file.deletingLastPathComponent())
+        let folder = file.deletingLastPathComponent()
+        promote(scratch, toFolder: folder, forFile: !ExternalOpener.isRepository(folder))
     }
 
     /// This scratch window becomes the project window of `folder`, with its tabs, in the same place and size, the
     /// sidebar as it was (showing the folder's tree once it's open). A folder already open in a window: that window
     /// comes forward, and this one stays as it is.
-    fileprivate func promote(_ scratch: WorkspaceModel, toFolder folder: URL) {
+    fileprivate func promote(_ scratch: WorkspaceModel, toFolder folder: URL, forFile: Bool = false) {
         guard workspace === scratch else { return }
         if let open = ExternalOpener.shared.openWorkspace(at: folder) {
             open.window?.makeKeyAndOrderFront(nil)
             return
         }
         do {
-            let project = try RecentProjectsStore.shared.register(folder)
+            let project = try RecentProjectsStore.shared.register(folder, forFile: forFile)
             let root = (try? RecentProjectsStore.shared.resolveURL(for: project.id)) ?? folder
             // The same window: its reading choices stay.
             let model = WorkspaceModel(rootURL: root, restoresSession: false, reading: scratch.reading.choices)

@@ -9,6 +9,9 @@ struct RecentProject: Codable, Identifiable, Hashable {
     var lastOpened: Date
     /// See `RecentList.formerPaths`; `nil` for a project that never moved.
     var formerPaths: [String]?
+    /// The folder was opened only for a file in it: kept for its window, its tabs and its unsaved text, but not a
+    /// recent project (#180). `nil` for a project.
+    var openedForFile: Bool?
 
     mutating func move(to newPath: String) {
         let former = RecentList.formerPaths(formerPaths ?? [], movedFrom: path, to: newPath)
@@ -39,7 +42,11 @@ enum RecentProjectError: LocalizedError {
 final class RecentProjectsStore {
     static let shared = RecentProjectsStore()
 
-    private(set) var projects: [RecentProject] = []
+    /// The recent projects: what Open Recent and the welcome window list, and what a file from outside can belong to.
+    var projects: [RecentProject] { entries.filter { $0.openedForFile != true } }
+
+    /// Those, and the folders opened only for a file in them.
+    private var entries: [RecentProject] = []
 
     private let defaultsKey = "RecentProjects"
     private let maxCount = 15
@@ -49,12 +56,18 @@ final class RecentProjectsStore {
     }
 
     func project(withID id: RecentProject.ID) -> RecentProject? {
-        projects.first { $0.id == id }
+        entries.first { $0.id == id }
     }
 
-    /// Adds (or bumps) a project the user just granted access to.
+    /// Whether the folder at `path` is known only for a file opened in it; `nil` when it isn't known.
+    func isOpenedForFile(path: String) -> Bool? {
+        entries.first { $0.path == path }.map { $0.openedForFile == true }
+    }
+
+    /// Adds (or bumps) a project the user just granted access to. `forFile`: its folder opens only to show a file in
+    /// it, which doesn't make it a recent project.
     @discardableResult
-    func register(_ url: URL) throws -> RecentProject {
+    func register(_ url: URL, forFile: Bool = false) throws -> RecentProject {
         let bookmark = try url.bookmarkData(
             options: [.withSecurityScope],
             includingResourceValuesForKeys: nil,
@@ -63,16 +76,19 @@ final class RecentProjectsStore {
         let path = url.standardizedFileURL.path(percentEncoded: false).trimmingTrailingSlash
 
         var entry: RecentProject
-        if let index = projects.firstIndex(where: { $0.path == path }) ?? movedProject(nowAt: path) {
-            entry = projects.remove(at: index)
+        if let index = entries.firstIndex(where: { $0.path == path }) ?? movedProject(nowAt: path) {
+            entry = entries.remove(at: index)
             entry.move(to: path)
             entry.bookmark = bookmark
             entry.name = url.lastPathComponent
             entry.lastOpened = .now
+            let stays = RecentList.isOpenedForFile(isNew: false, before: entry.openedForFile == true, nowForFile: forFile)
+            entry.openedForFile = stays ? true : nil
         } else {
             entry = RecentProject(id: UUID(), name: url.lastPathComponent, path: path, bookmark: bookmark, lastOpened: .now)
+            entry.openedForFile = forFile ? true : nil
         }
-        projects.insert(entry, at: 0)
+        entries.insert(entry, at: 0)
         trim(to: maxCount, keeping: entry.id)
         save()
         return entry
@@ -81,7 +97,7 @@ final class RecentProjectsStore {
     /// A project whose folder is gone from where it was and is now at `path`. Not one with a window open: that window
     /// still shows the old place.
     private func movedProject(nowAt path: String) -> Int? {
-        projects.firstIndex { project in
+        entries.firstIndex { project in
             guard !FileManager.default.fileExists(atPath: project.path), !OpenWindowsStore.shared.openProjects.contains(project.id)
             else { return false }
             var isStale = false
@@ -93,29 +109,33 @@ final class RecentProjectsStore {
 
     /// Where the project at `path` was before, but for a place that is another project's now.
     func formerPaths(ofProjectAt path: String) -> [String] {
-        let taken = Set(projects.map(\.path))
-        return projects.filter { $0.path == path }.flatMap { $0.formerPaths ?? [] }.filter { !taken.contains($0) }
+        let taken = Set(entries.map(\.path))
+        return entries.filter { $0.path == path }.flatMap { $0.formerPaths ?? [] }.filter { !taken.contains($0) }
     }
 
+    /// The folders opened for a file have room of their own: they never push a project out.
     private func trim(to limit: Int, keeping id: RecentProject.ID? = nil) {
-        let kept = Set(RecentList.kept(of: projects.map(\.id), limit: limit, open: OpenWindowsStore.shared.openProjects.union(id.map { [$0] } ?? [])))
-        projects.removeAll { !kept.contains($0.id) }
+        let open = OpenWindowsStore.shared.openProjects.union(id.map { [$0] } ?? [])
+        let folders = entries.filter { $0.openedForFile == true }
+        let kept = Set(RecentList.kept(of: projects.map(\.id), limit: limit, open: open)
+            + RecentList.kept(of: folders.map(\.id), limit: limit, open: open))
+        entries.removeAll { !kept.contains($0.id) }
     }
 
     func markOpened(_ id: RecentProject.ID) {
-        guard let index = projects.firstIndex(where: { $0.id == id }) else { return }
-        var entry = projects.remove(at: index)
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        var entry = entries.remove(at: index)
         entry.lastOpened = .now
-        projects.insert(entry, at: 0)
+        entries.insert(entry, at: 0)
         save()
     }
 
     func remove(_ id: RecentProject.ID) {
-        projects.removeAll { $0.id == id }
+        entries.removeAll { $0.id == id }
         save()
     }
 
-    /// Clear Menu: all but the projects with a window open.
+    /// Clear Menu: all but the entries with a window open.
     func clear() {
         trim(to: 0)
         save()
@@ -124,23 +144,23 @@ final class RecentProjectsStore {
     /// Resolves the bookmark to a URL. The caller is responsible for
     /// starting/stopping security-scoped access.
     func resolveURL(for id: RecentProject.ID) throws -> URL {
-        guard let index = projects.firstIndex(where: { $0.id == id }) else {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else {
             throw RecentProjectError.notFound
         }
         var isStale = false
         let url = try URL(
-            resolvingBookmarkData: projects[index].bookmark,
+            resolvingBookmarkData: entries[index].bookmark,
             options: [.withSecurityScope],
             relativeTo: nil,
             bookmarkDataIsStale: &isStale
         )
-        if isStale || !FileManager.default.fileExists(atPath: projects[index].path) {
+        if isStale || !FileManager.default.fileExists(atPath: entries[index].path) {
             let accessing = url.startAccessingSecurityScopedResource()
             defer { if accessing { url.stopAccessingSecurityScopedResource() } }
             if let fresh = try? url.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil) {
-                projects[index].bookmark = fresh
-                projects[index].move(to: url.standardizedFileURL.path(percentEncoded: false).trimmingTrailingSlash)
-                projects[index].name = url.lastPathComponent
+                entries[index].bookmark = fresh
+                entries[index].move(to: url.standardizedFileURL.path(percentEncoded: false).trimmingTrailingSlash)
+                entries[index].name = url.lastPathComponent
                 save()
             }
         }
@@ -151,11 +171,11 @@ final class RecentProjectsStore {
         guard let data = UserDefaults.standard.data(forKey: defaultsKey),
               let decoded = try? JSONDecoder().decode([RecentProject].self, from: data)
         else { return }
-        projects = decoded
+        entries = decoded
     }
 
     private func save() {
-        guard let data = try? JSONEncoder().encode(projects) else { return }
+        guard let data = try? JSONEncoder().encode(entries) else { return }
         UserDefaults.standard.set(data, forKey: defaultsKey)
     }
 }
