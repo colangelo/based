@@ -249,6 +249,7 @@ final class MinimapView: NSView {
         guard let controller, let drag, let metrics = metrics(), metrics.track > 0 else { return }
         let point = convert(event.locationInWindow, from: nil)
         let delta = point.y - drag.startMouseY
+        controller.stopKeepingPlace()
         controller.setScrollY(drag.startScrollY + delta * controller.maxScrollY / metrics.track)
     }
 

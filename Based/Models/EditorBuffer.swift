@@ -634,8 +634,6 @@ final class EditorBuffer: Identifiable {
         hideChanges()
         guard let format = previewFormat, let controller = textController, mode != viewMode,
               mode != .sideBySide || format.allowsSideBySide else { return }
-        // The editor gives the preview room or gets it back.
-        if viewMode != .preview, mode != .preview { controller.holdPlaceThroughResize() }
         switch (viewMode, mode) {
         case (.source, _):
             let preview = self.preview ?? makePreview(format: format)

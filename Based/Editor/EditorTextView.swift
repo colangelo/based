@@ -205,6 +205,7 @@ final class EditorTextView: NSTextView {
     /// text view then reports no visible text, so the find bar counts matches but
     /// highlights none. Laying the viewport out puts it back where the view is.
     override func scrollRangeToVisible(_ range: NSRange) {
+        (delegate as? TextController)?.stopKeepingPlace()
         super.scrollRangeToVisible(range)
         keepClearOfGutter(range.location)
         textLayoutManager?.textViewportLayoutController.layoutViewport()
